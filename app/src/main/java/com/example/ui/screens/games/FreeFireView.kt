@@ -58,11 +58,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.Tournament
+import com.example.data.TournamentRegistration
 import com.example.data.UserProfile
 import com.example.ui.ArenoraViewModel
 import com.example.ui.components.CopyableChip
+import com.example.ui.components.InfoNoticeBanner
 import com.example.ui.components.ObsidianCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.formatFirestoreTimestamp
 import com.example.ui.components.formatInr
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberGold
@@ -90,6 +93,7 @@ fun FreeFireView(
     val registrations by viewModel.userRegistrations.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
+    var subTab by remember { mutableStateOf(GameSectionSubTab.PLAY) }
     var filter by remember { mutableStateOf("ALL") }
     var joinTarget by remember { mutableStateOf<Tournament?>(null) }
     var ignInput by remember { mutableStateOf("") }
@@ -97,6 +101,9 @@ fun FreeFireView(
 
     val regByTournament = remember(registrations) {
         registrations.associateBy { it.tournamentId }
+    }
+    val tourneyById = remember(tournaments) {
+        tournaments.associateBy { it.id }
     }
 
     val filtered = remember(tournaments, filter, regByTournament) {
@@ -172,7 +179,7 @@ fun FreeFireView(
         item {
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, SlateBorder)
+                border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.5f))
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Image(
@@ -185,11 +192,13 @@ fun FreeFireView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(126.dp)
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, ObsidianDeep.copy(alpha = 0.92f))))
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, ObsidianDeep.copy(alpha = 0.94f))))
                     )
                     Column(
                         modifier = Modifier.align(Alignment.BottomStart).padding(14.dp)
                     ) {
+                        PulsingLiveBeacon("ESPORTS LOBBIES", GoldHighlight, ObsidianDeep.copy(alpha = 0.7f))
+                        Spacer(Modifier.height(4.dp))
                         Text("FREE FIRE CUSTOM ROOMS", style = MaterialTheme.typography.titleLarge, color = GoldHighlight)
                         Text(
                             text = "Real INR prizes • Per-kill rewards • Fair-play monitored",
@@ -202,196 +211,314 @@ fun FreeFireView(
         }
 
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf("ALL" to "All", "UPCOMING" to "Upcoming", "LIVE" to "Live", "MY" to "My Matches", "COMPLETED" to "Results").forEach { (key, label) ->
-                    FilterChip(
-                        selected = filter == key,
-                        onClick = { filter = key },
-                        label = { Text(label) },
-                        modifier = Modifier.testTag("ff_filter_${key.lowercase()}"),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = AmberGold,
-                            selectedLabelColor = ObsidianDeep,
-                            containerColor = SlateCard,
-                            labelColor = TextSecondary
+            GameSubTabBar(
+                selected = subTab,
+                onSelect = { subTab = it },
+                playLabel = "Lobbies",
+                historyLabel = "History (${registrations.size})",
+                rulesLabel = "Rules & Payout",
+                testPrefix = "ff"
+            )
+        }
+
+        when (subTab) {
+            GameSectionSubTab.PLAY -> {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("ALL" to "All", "UPCOMING" to "Upcoming", "LIVE" to "Live", "MY" to "My Matches", "COMPLETED" to "Results").forEach { (key, label) ->
+                            FilterChip(
+                                selected = filter == key,
+                                onClick = { filter = key },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("ff_filter_${key.lowercase()}"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AmberGold,
+                                    selectedLabelColor = ObsidianDeep,
+                                    containerColor = SlateCard,
+                                    labelColor = TextSecondary
+                                )
+                            )
+                        }
+                    }
+                }
+
+                if (filtered.isEmpty()) {
+                    item {
+                        ObsidianCard {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.SportsEsports, contentDescription = null, tint = TextSecondary)
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "No tournaments in this category yet.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(filtered, key = { it.id }) { tourney ->
+                        val reg = regByTournament[tourney.id]
+                        val isRegistered = reg != null
+                        val progress = if (tourney.maxSlots > 0) {
+                            (tourney.filledSlots.toFloat() / tourney.maxSlots.toFloat()).coerceIn(0f, 1f)
+                        } else 0f
+
+                        ObsidianCard(
+                            borderColor = if (isRegistered) EmeraldWin.copy(alpha = 0.5f) else SlateBorder
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(tourney.title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    Text(
+                                        text = "${tourney.mode} • ${tourney.mapName} • ${tourney.startTimeLabel}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                StatusPill(
+                                    text = tourney.status,
+                                    color = when (tourney.status) {
+                                        "LIVE" -> EmeraldHighlight
+                                        "COMPLETED" -> SkyInfo
+                                        "CANCELLED" -> CrimsonAlert
+                                        else -> GoldHighlight
+                                    },
+                                    containerColor = when (tourney.status) {
+                                        "LIVE" -> EmeraldContainer
+                                        "COMPLETED" -> SlateElevated
+                                        "CANCELLED" -> CrimsonContainer
+                                        else -> AmberContainer
+                                    }
+                                )
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text("Entry Fee", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                    Text(formatInr(tourney.entryFee), style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold))
+                                }
+                                Column {
+                                    Text("Prize Pool", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                    Text(formatInr(tourney.prizePool), style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold, color = EmeraldHighlight))
+                                }
+                                Column {
+                                    Text("Per Kill", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                    Text(formatInr(tourney.perKillReward), style = TabularNumberStyle.copy(color = GoldHighlight))
+                                }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
+                                color = AmberGold,
+                                trackColor = SlateElevated
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "${tourney.filledSlots} / ${tourney.maxSlots} players joined",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+
+                            Spacer(Modifier.height(12.dp))
+                            if (isRegistered && reg != null) {
+                                RegisteredRoomPanel(tourney = tourney, reg = reg, onCopied = { viewModel.showToast(it) })
+                            } else if (tourney.status == "UPCOMING" && tourney.filledSlots < tourney.maxSlots) {
+                                Button(
+                                    onClick = {
+                                        ignInput = ""
+                                        uidInput = ""
+                                        joinTarget = tourney
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("join_tourney_${tourney.id}"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = ObsidianDeep)
+                                ) {
+                                    Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Join Lobby (${formatInr(tourney.entryFee)})", fontWeight = FontWeight.Bold)
+                                }
+                            } else if (tourney.resultSummary.isNotBlank()) {
+                                Text(
+                                    text = "Result: ${tourney.resultSummary}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = SkyInfo
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            GameSectionSubTab.HISTORY -> {
+                val totalEntryPaid = registrations.sumOf { it.entryFeePaid }
+                val totalWon = registrations.sumOf { it.prizeWon }
+                val totalKills = registrations.sumOf { it.kills }
+
+                item {
+                    ObsidianCard(borderColor = GoldHighlight.copy(alpha = 0.5f)) {
+                        Text("Your Free Fire Career Stats", style = MaterialTheme.typography.titleMedium, color = GoldHighlight)
+                        Spacer(Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column {
+                                Text("Matches", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                Text("${registrations.size} ($totalKills Kills)", style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold))
+                            }
+                            Column {
+                                Text("Entry Paid", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                Text(formatInr(totalEntryPaid), style = TabularNumberStyle.copy(color = AmberGold, fontWeight = FontWeight.Bold))
+                            }
+                            Column {
+                                Text("Total Won", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                Text(formatInr(totalWon), style = TabularNumberStyle.copy(color = EmeraldHighlight, fontWeight = FontWeight.Bold))
+                            }
+                        }
+                    }
+                }
+
+                if (registrations.isEmpty()) {
+                    item {
+                        InfoNoticeBanner("You haven't joined any Free Fire custom rooms yet. Browse Lobbies to register!")
+                    }
+                } else {
+                    items(registrations, key = { it.id }) { reg ->
+                        val tourney = tourneyById[reg.tournamentId]
+                        ObsidianCard(borderColor = if (reg.prizeWon > 0) EmeraldWin.copy(alpha = 0.5f) else SlateBorder) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(tourney?.title ?: "Custom Match", style = MaterialTheme.typography.titleSmall)
+                                    Text("IGN: ${reg.ign} (UID: ${reg.uid})", style = MaterialTheme.typography.bodySmall, color = GoldHighlight)
+                                    Text(
+                                        text = "Paid ${formatInr(reg.entryFeePaid)} • ${reg.kills} Kills • ${formatFirestoreTimestamp(reg.createdAt)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                StatusPill(
+                                    text = if (reg.prizeWon > 0) "WON ${formatInr(reg.prizeWon)}" else (tourney?.status ?: "JOINED"),
+                                    color = if (reg.prizeWon > 0) EmeraldHighlight else GoldHighlight,
+                                    containerColor = if (reg.prizeWon > 0) EmeraldContainer else AmberContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            GameSectionSubTab.RULES -> {
+                item {
+                    ObsidianCard(borderColor = GoldHighlight.copy(alpha = 0.5f)) {
+                        Text("Free Fire Custom Room Payout Structure", style = MaterialTheme.typography.titleMedium, color = GoldHighlight)
+                        Spacer(Modifier.height(10.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PayoutMultiplierRow(
+                                optionLabel = "Booyah / Match Winner Prize Pool",
+                                multiplierText = "Top Rank",
+                                exampleText = "Credited directly to Winning Balance (e.g. ₹1,000 Pool in ₹50 Solo)",
+                                accent = EmeraldHighlight
+                            )
+                            PayoutMultiplierRow(
+                                optionLabel = "Per-Kill Elimination Reward",
+                                multiplierText = "Per Kill",
+                                exampleText = "Every confirmed elimination adds Per-Kill ₹ (e.g. ₹15 x 6 kills = ₹90)",
+                                accent = GoldHighlight
+                            )
+                        }
+                    }
+                }
+                item {
+                    RuleBulletCard(
+                        title = "Free Fire Fair-Play & Room Rules",
+                        bullets = listOf(
+                            "Register with your exact Free Fire IGN & numeric UID. Incorrect UID players may be kicked before match start.",
+                            "Room ID & Password unlock automatically inside your Lobbies tab 10–15 minutes prior to start time.",
+                            "Strictly NO emulators, hacks, third-party GFX/aim scripts, or cross-teaming in Solo/Duo.",
+                            "Do not share Room ID/Password with non-registered players — violators forfeit prizes and face account ban.",
+                            "Up to 15% of tournament entry fee can be paid from Bonus Cash."
                         )
                     )
                 }
             }
         }
+    }
+}
 
-        if (filtered.isEmpty()) {
-            item {
-                ObsidianCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.SportsEsports, contentDescription = null, tint = TextSecondary)
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "No tournaments in this category yet.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
-                        )
-                    }
-                }
+@Composable
+private fun RegisteredRoomPanel(
+    tourney: Tournament,
+    reg: TournamentRegistration,
+    onCopied: (String) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = EmeraldContainer.copy(alpha = 0.25f),
+        border = BorderStroke(1.dp, EmeraldWin.copy(alpha = 0.5f))
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Verified, contentDescription = null, tint = EmeraldHighlight, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Registered: ${reg.ign} (UID: ${reg.uid})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = EmeraldHighlight
+                )
             }
-        } else {
-            items(filtered, key = { it.id }) { tourney ->
-                val reg = regByTournament[tourney.id]
-                val isRegistered = reg != null
-                val progress = if (tourney.maxSlots > 0) {
-                    (tourney.filledSlots.toFloat() / tourney.maxSlots.toFloat()).coerceIn(0f, 1f)
-                } else 0f
 
-                ObsidianCard(
-                    borderColor = if (isRegistered) EmeraldWin.copy(alpha = 0.5f) else SlateBorder
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(tourney.title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                            Text(
-                                text = "${tourney.mode} • ${tourney.mapName} • ${tourney.startTimeLabel}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
-                        }
-                        StatusPill(
-                            text = tourney.status,
-                            color = when (tourney.status) {
-                                "LIVE" -> EmeraldHighlight
-                                "COMPLETED" -> SkyInfo
-                                "CANCELLED" -> CrimsonAlert
-                                else -> GoldHighlight
-                            },
-                            containerColor = when (tourney.status) {
-                                "LIVE" -> EmeraldContainer
-                                "COMPLETED" -> SlateElevated
-                                "CANCELLED" -> CrimsonContainer
-                                else -> AmberContainer
-                            }
-                        )
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text("Entry Fee", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                            Text(formatInr(tourney.entryFee), style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold))
-                        }
-                        Column {
-                            Text("Prize Pool", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                            Text(formatInr(tourney.prizePool), style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold, color = EmeraldHighlight))
-                        }
-                        Column {
-                            Text("Per Kill", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                            Text(formatInr(tourney.perKillReward), style = TabularNumberStyle.copy(color = GoldHighlight))
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
-                        color = AmberGold,
-                        trackColor = SlateElevated
+            if (tourney.roomReleased && tourney.roomId.isNotBlank()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CopyableChip(
+                        label = "Room ID",
+                        value = tourney.roomId,
+                        onCopied = onCopied,
+                        modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.height(4.dp))
+                    CopyableChip(
+                        label = "Password",
+                        value = tourney.roomPassword.ifBlank { "No Pass" },
+                        onCopied = onCopied,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = AmberGold, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "${tourney.filledSlots} / ${tourney.maxSlots} players joined",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "Room ID & Password locked — Admin releases credentials before match start.",
+                        style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
+                }
+            }
 
-                    Spacer(Modifier.height(12.dp))
-                    if (isRegistered && reg != null) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = EmeraldContainer.copy(alpha = 0.25f),
-                            border = BorderStroke(1.dp, EmeraldWin.copy(alpha = 0.5f))
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Verified, contentDescription = null, tint = EmeraldHighlight, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = "Registered: ${reg.ign} (UID: ${reg.uid})",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = EmeraldHighlight
-                                    )
-                                }
-
-                                if (tourney.roomReleased && tourney.roomId.isNotBlank()) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        CopyableChip(
-                                            label = "Room ID",
-                                            value = tourney.roomId,
-                                            onCopied = { viewModel.showToast(it) },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        CopyableChip(
-                                            label = "Password",
-                                            value = tourney.roomPassword.ifBlank { "No Pass" },
-                                            onCopied = { viewModel.showToast(it) },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                } else {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Lock, contentDescription = null, tint = AmberGold, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = "Room ID & Password locked — Admin releases credentials before match start.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondary
-                                        )
-                                    }
-                                }
-
-                                if (tourney.status == "COMPLETED") {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = GoldHighlight, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = "Your Result: ${reg.kills} kills • Won ${formatInr(reg.prizeWon)}",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = GoldHighlight
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else if (tourney.status == "UPCOMING" && tourney.filledSlots < tourney.maxSlots) {
-                        Button(
-                            onClick = {
-                                ignInput = ""
-                                uidInput = ""
-                                joinTarget = tourney
-                            },
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("join_tourney_${tourney.id}"),
-                            colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = ObsidianDeep)
-                        ) {
-                            Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Join Lobby (${formatInr(tourney.entryFee)})", fontWeight = FontWeight.Bold)
-                        }
-                    } else if (tourney.resultSummary.isNotBlank()) {
-                        Text(
-                            text = "Result: ${tourney.resultSummary}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = SkyInfo
-                        )
-                    }
+            if (tourney.status == "COMPLETED") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = GoldHighlight, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Your Result: ${reg.kills} kills • Won ${formatInr(reg.prizeWon)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = GoldHighlight
+                    )
                 }
             }
         }

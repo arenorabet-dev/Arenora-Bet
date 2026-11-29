@@ -8,14 +8,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.Numbers
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.UserProfile
@@ -58,19 +65,34 @@ fun GamesScreen(
             ) {
                 availableTabs.forEach { tab ->
                     val isSelected = activeMode == tab
+                    val icon = when (tab) {
+                        GameModeTab.FREE_FIRE -> Icons.Default.SportsEsports
+                        GameModeTab.BIG_SMALL -> Icons.Default.Casino
+                        GameModeTab.NUMBER_DRAW -> Icons.Default.Numbers
+                    }
                     FilterChip(
                         selected = isSelected,
                         onClick = { viewModel.openGameMode(tab) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
                         label = {
                             Text(
                                 text = tab.label,
-                                style = MaterialTheme.typography.labelLarge
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
+                                )
                             )
                         },
                         modifier = Modifier.testTag("game_tab_${tab.name.lowercase()}"),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = AmberGold,
                             selectedLabelColor = ObsidianDeep,
+                            selectedLeadingIconColor = ObsidianDeep,
                             containerColor = SlateCard,
                             labelColor = TextSecondary
                         )

@@ -166,14 +166,16 @@ exports.adminSettleGameRound = onCall(async (request) => {
   }
 
   const roundId = String(request.data?.roundId || "").trim();
-  const rawOutcome = String(request.data?.winningOutcome || "").trim().toUpperCase();
-  if (!roundId || !rawOutcome) {
-    throw new HttpsError("invalid-argument", "roundId and winningOutcome are required.");
+  const autoLeastPayout = Boolean(request.data?.autoLeastPayout);
+  const rawOutcomeInput = String(request.data?.winningOutcome || "").trim().toUpperCase();
+  if (!roundId || (!autoLeastPayout && !rawOutcomeInput)) {
+    throw new HttpsError("invalid-argument", "roundId and winningOutcome (or autoLeastPayout=true) are required.");
   }
 
   const roundRef = db.collection("game_rounds").doc(roundId);
   const entriesSnap = await db.collection("game_entries").where("roundId", "==", roundId).get();
 
+  let chosenOutcomeResult = rawOutcomeInput;
   await db.runTransaction(async (tx) => {
     const roundSnap = await tx.get(roundRef);
     if (!roundSnap.exists) throw new HttpsError("not-found", "Round not found.");
@@ -183,6 +185,35 @@ exports.adminSettleGameRound = onCall(async (request) => {
     }
 
     const gameType = roundData.gameType || "BIG_SMALL";
+    const openDocs = entriesSnap.docs.filter((d) => d.data().status === "OPEN");
+
+    let rawOutcome = rawOutcomeInput;
+    if (autoLeastPayout) {
+      const candidates = gameType === "BIG_SMALL"
+        ? Array.from({ length: 10 }, (_, i) => String(i))
+        : Array.from({ length: 100 }, (_, i) => String(i).padStart(2, "0"));
+      let minLiability = Infinity;
+      let tied = [];
+      for (const cand of candidates) {
+        const candSize = gameType === "BIG_SMALL" ? (parseInt(cand, 10) >= 5 ? "BIG" : "SMALL") : "";
+        let totalPay = 0;
+        for (const doc of openDocs) {
+          const sel = String(doc.data().selection || "").trim().toUpperCase();
+          const hit = gameType === "BIG_SMALL"
+            ? (sel === cand || sel === candSize)
+            : (sel.padStart(2, "0") === cand);
+          if (hit) totalPay += Number(doc.data().potentialPayout || 0);
+        }
+        if (totalPay < minLiability - 0.001) {
+          minLiability = totalPay;
+          tied = [cand];
+        } else if (Math.abs(totalPay - minLiability) <= 0.001) {
+          tied.push(cand);
+        }
+      }
+      rawOutcome = tied[Math.floor(Math.random() * tied.length)];
+    }
+
     let cleanOutcome = rawOutcome;
     let sizeMatch = "";
 
@@ -201,6 +232,7 @@ exports.adminSettleGameRound = onCall(async (request) => {
       }
       cleanOutcome = digits.padStart(2, "0");
     }
+    chosenOutcomeResult = cleanOutcome;
 
     const isWin = (sel) => {
       const s = String(sel || "").trim().toUpperCase();
@@ -210,7 +242,6 @@ exports.adminSettleGameRound = onCall(async (request) => {
       return s.padStart(2, "0") === cleanOutcome;
     };
 
-    const openDocs = entriesSnap.docs.filter((d) => d.data().status === "OPEN");
     const winners = openDocs.filter((d) => isWin(d.data().selection));
     const losers = openDocs.filter((d) => !isWin(d.data().selection));
 
@@ -230,6 +261,7 @@ exports.adminSettleGameRound = onCall(async (request) => {
 
     tx.update(roundRef, {
       status: "SETTLED",
+      settlementMode: autoLeastPayout ? "AUTO" : (roundData.settlementMode || "MANUAL"),
       winningOutcome: cleanOutcome,
       updatedAt: FieldValue.serverTimestamp(),
     });
@@ -264,12 +296,12 @@ exports.adminSettleGameRound = onCall(async (request) => {
     tx.set(db.collection("audit_logs").doc(), {
       adminId: request.auth.uid,
       adminEmail: request.auth.token.email || "admin",
-      action: "GAME_ROUND_SETTLED",
+      action: autoLeastPayout ? "GAME_ROUND_AUTO_SETTLED" : "GAME_ROUND_SETTLED",
       targetUserId: "SYSTEM",
-      details: `Settled round ${roundId} with ${cleanOutcome}`,
+      details: `Settled round ${roundId} (${autoLeastPayout ? "AUTO Least-Payout" : "MANUAL"}) with ${cleanOutcome}`,
       createdAt: FieldValue.serverTimestamp(),
     });
   });
 
-  return { success: true };
+  return { success: true, winningOutcome: chosenOutcomeResult };
 });

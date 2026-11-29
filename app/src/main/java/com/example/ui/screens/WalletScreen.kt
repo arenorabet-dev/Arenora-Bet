@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.CurrencyBitcoin
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCode2
@@ -45,9 +46,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -76,13 +78,15 @@ import com.example.ui.theme.EmeraldHighlight
 import com.example.ui.theme.EmeraldWin
 import com.example.ui.theme.GoldHighlight
 import com.example.ui.theme.ObsidianDeep
+import com.example.ui.theme.RoyalPurpleBright
+import com.example.ui.theme.RoyalPurpleContainer
 import com.example.ui.theme.SkyInfo
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.TabularNumberStyle
-import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import java.util.Locale
 
 @Composable
 fun WalletScreen(
@@ -92,6 +96,8 @@ fun WalletScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val textToolbar = LocalTextToolbar.current
     val appConfig by viewModel.appConfig.collectAsStateWithLifecycle()
     val deposits by viewModel.userDeposits.collectAsStateWithLifecycle()
     val withdrawals by viewModel.userWithdrawals.collectAsStateWithLifecycle()
@@ -103,8 +109,15 @@ fun WalletScreen(
     val minWd = appConfig?.minWithdraw ?: 200.0
     val maxWd = appConfig?.maxWithdraw ?: 50000.0
 
+    val cryptoEnabled = appConfig?.cryptoEnabled ?: false
+    val adminCryptoNetwork = (appConfig?.cryptoNetwork ?: "USDT (TRC20)").ifBlank { "USDT (TRC20)" }
+    val adminCryptoAddress = appConfig?.cryptoWalletAddress ?: ""
+    val cryptoInrRate = (appConfig?.cryptoInrRate ?: 85.0).coerceAtLeast(1.0)
+
+    var depositMethod by remember { mutableStateOf("UPI") }
     var depAmountInput by remember { mutableStateOf("200") }
     var utrInput by remember { mutableStateOf("") }
+    var cryptoSentAmountInput by remember { mutableStateOf("") }
     var receiptBase64 by remember { mutableStateOf("") }
 
     var payoutMethod by remember { mutableStateOf("UPI") }
@@ -112,6 +125,8 @@ fun WalletScreen(
     var wdUpiInput by remember(user.savedUpiId) { mutableStateOf(user.savedUpiId) }
     var wdBankAccInput by remember(user.savedBankAccount) { mutableStateOf(user.savedBankAccount) }
     var wdBankIfscInput by remember(user.savedBankIfsc) { mutableStateOf(user.savedBankIfsc) }
+    var wdCryptoNetwork by remember { mutableStateOf(adminCryptoNetwork) }
+    var wdCryptoAddress by remember { mutableStateOf("") }
 
     val pickReceiptLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -137,7 +152,11 @@ fun WalletScreen(
             WalletModeTab.entries.forEach { tab ->
                 FilterChip(
                     selected = selectedWalletMode == tab,
-                    onClick = { viewModel.openWalletMode(tab) },
+                    onClick = {
+                        textToolbar.hide()
+                        focusManager.clearFocus(force = true)
+                        viewModel.openWalletMode(tab)
+                    },
                     label = { Text(tab.label) },
                     modifier = Modifier.testTag("wallet_tab_${tab.name.lowercase()}"),
                     colors = FilterChipDefaults.filterChipColors(
@@ -155,7 +174,6 @@ fun WalletScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Segmented Wallet Balances Summary
             item {
                 ObsidianCard {
                     Row(
@@ -186,133 +204,301 @@ fun WalletScreen(
                         val customQrBitmap = remember(appConfig?.upiQrImageBase64) {
                             decodeBase64ToImageBitmap(appConfig?.upiQrImageBase64 ?: "")
                         }
+                        val isCrypto = depositMethod == "CRYPTO"
 
-                        ObsidianCard(borderColor = EmeraldWin.copy(alpha = 0.5f)) {
+                        ObsidianCard(borderColor = (if (isCrypto) RoyalPurpleBright else EmeraldWin).copy(alpha = 0.5f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.QrCode2, contentDescription = null, tint = AmberGold)
+                                Icon(
+                                    imageVector = if (isCrypto) Icons.Default.CurrencyBitcoin else Icons.Default.QrCode2,
+                                    contentDescription = null,
+                                    tint = if (isCrypto) RoyalPurpleBright else AmberGold
+                                )
                                 Spacer(Modifier.width(8.dp))
-                                Text("Manual UPI QR / UTR Deposit", style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    text = if (isCrypto) "Manual Crypto Deposit (USDT)" else "Manual UPI QR / UTR Deposit",
+                                    style = MaterialTheme.typography.titleLarge
+                                )
                             }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = "1. Scan QR or copy Admin UPI ID. 2. Pay via GPay/PhonePe/Paytm. 3. Submit exact amount & 12-digit UTR below.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
 
-                            if (activeUpi.isBlank()) {
-                                Spacer(Modifier.height(12.dp))
-                                InfoNoticeBanner("Admin UPI ID is not configured yet. Please wait for Admin to publish active payment settings.")
-                            } else {
-                                Spacer(Modifier.height(14.dp))
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    if (customQrBitmap != null) {
-                                        Surface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            border = BorderStroke(2.dp, AmberGold),
-                                            color = SlateElevated
-                                        ) {
-                                            Image(
-                                                bitmap = customQrBitmap,
-                                                contentDescription = "Admin UPI QR Code",
-                                                contentScale = ContentScale.Fit,
-                                                modifier = Modifier.size(180.dp).padding(6.dp)
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = !isCrypto,
+                                    onClick = {
+                                        depositMethod = "UPI"
+                                        utrInput = ""
+                                    },
+                                    label = { Text("UPI QR / UTR") },
+                                    modifier = Modifier.testTag("dep_method_upi"),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = AmberGold,
+                                        selectedLabelColor = ObsidianDeep,
+                                        containerColor = SlateElevated,
+                                        labelColor = TextSecondary
+                                    )
+                                )
+                                FilterChip(
+                                    selected = isCrypto,
+                                    onClick = {
+                                        depositMethod = "CRYPTO"
+                                        utrInput = ""
+                                    },
+                                    label = { Text("Crypto (USDT)") },
+                                    modifier = Modifier.testTag("dep_method_crypto"),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = RoyalPurpleBright,
+                                        selectedLabelColor = ObsidianDeep,
+                                        containerColor = SlateElevated,
+                                        labelColor = TextSecondary
+                                    )
+                                )
+                            }
+
+                            Spacer(Modifier.height(8.dp))
+                            if (isCrypto) {
+                                if (!cryptoEnabled || adminCryptoAddress.isBlank()) {
+                                    InfoNoticeBanner("Crypto deposits are not active yet. Please use UPI or ask Admin to publish a Crypto Wallet in Payment Settings.")
+                                } else {
+                                    Text(
+                                        text = "1. Send USDT on $adminCryptoNetwork to the Admin wallet address below.\n2. Enter INR value, Crypto amount sent & Transaction Hash (TxHash).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        StatusPill(adminCryptoNetwork, RoyalPurpleBright, RoyalPurpleContainer)
+                                        Text(
+                                            text = "1 USDT ≈ ${formatInr(cryptoInrRate, true)}",
+                                            style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold, color = GoldHighlight)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        StyledQrCodeBlock(payload = adminCryptoAddress, sizeDp = 150.dp)
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    CopyableChip(
+                                        label = "Admin $adminCryptoNetwork Wallet",
+                                        value = adminCryptoAddress,
+                                        onCopied = { viewModel.showToast(it) },
+                                        testTag = "copy_admin_crypto_btn"
+                                    )
+
+                                    Spacer(Modifier.height(12.dp))
+                                    val amtDouble = depAmountInput.toDoubleOrNull() ?: 0.0
+                                    val estUsdt = String.format(Locale.US, "%.2f USDT", amtDouble / cryptoInrRate)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(500, 1000, 2500, 5000).forEach { amt ->
+                                            FilterChip(
+                                                selected = depAmountInput == amt.toString(),
+                                                onClick = {
+                                                    depAmountInput = amt.toString()
+                                                    cryptoSentAmountInput = String.format(Locale.US, "%.2f USDT", amt / cryptoInrRate)
+                                                },
+                                                label = { Text("₹$amt") },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = EmeraldWin,
+                                                    selectedLabelColor = ObsidianDeep,
+                                                    containerColor = SlateElevated,
+                                                    labelColor = TextSecondary
+                                                )
                                             )
                                         }
-                                    } else {
-                                        StyledQrCodeBlock(
-                                            payload = "upi://pay?pa=$activeUpi&pn=$merchant&cu=INR",
-                                            sizeDp = 160.dp
-                                        )
                                     }
                                     Spacer(Modifier.height(8.dp))
-                                    Text(merchant, style = MaterialTheme.typography.titleSmall, color = GoldHighlight)
-                                }
-
-                                Spacer(Modifier.height(12.dp))
-                                CopyableChip(
-                                    label = "Active Admin UPI ID",
-                                    value = activeUpi,
-                                    onCopied = { viewModel.showToast(it) },
-                                    testTag = "copy_admin_upi_btn"
-                                )
-
-                                Spacer(Modifier.height(12.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf(100, 200, 500, 1000).forEach { amt ->
-                                        FilterChip(
-                                            selected = depAmountInput == amt.toString(),
-                                            onClick = { depAmountInput = amt.toString() },
-                                            label = { Text("₹$amt") },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = EmeraldWin,
-                                                selectedLabelColor = ObsidianDeep,
-                                                containerColor = SlateElevated,
-                                                labelColor = TextSecondary
+                                    OutlinedTextField(
+                                        value = depAmountInput,
+                                        onValueChange = { depAmountInput = it.filter { ch -> ch.isDigit() }.take(6) },
+                                        label = { Text("INR Value to Credit (₹${minDep.toInt()} – ₹${maxDep.toInt()})") },
+                                        supportingText = { Text("Estimated transfer: ~$estUsdt @ ₹${cryptoInrRate.toInt()}/USDT", color = GoldHighlight) },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("deposit_amount_input")
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = cryptoSentAmountInput,
+                                        onValueChange = { cryptoSentAmountInput = it.take(35) },
+                                        label = { Text("Crypto Sent (e.g. $estUsdt)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("deposit_crypto_amount_input")
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = utrInput,
+                                        onValueChange = { utrInput = it.filter { ch -> ch.isLetterOrDigit() || ch == '-' || ch == '_' }.take(96) },
+                                        label = { Text("Blockchain TxHash / Transaction ID") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("deposit_utr_input")
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            pickReceiptLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        },
+                                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                                    ) {
+                                        Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(if (receiptBase64.isBlank()) "Attach Transfer Screenshot (Optional)" else "Screenshot Attached")
+                                    }
+                                    Spacer(Modifier.height(12.dp))
+                                    Button(
+                                        onClick = {
+                                            textToolbar.hide()
+                                            focusManager.clearFocus(force = true)
+                                            viewModel.submitDeposit(
+                                                amount = amtDouble,
+                                                utrNumber = utrInput,
+                                                upiIdUsed = adminCryptoAddress,
+                                                screenshotBase64 = receiptBase64,
+                                                userName = user.name,
+                                                minDep = minDep,
+                                                maxDep = maxDep,
+                                                paymentMethod = "CRYPTO",
+                                                cryptoNetwork = adminCryptoNetwork,
+                                                cryptoAmount = cryptoSentAmountInput.ifBlank { estUsdt }
                                             )
-                                        )
+                                            utrInput = ""
+                                            receiptBase64 = ""
+                                        },
+                                        enabled = !isBusy && amtDouble >= minDep && utrInput.trim().length >= 8,
+                                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("submit_deposit_btn"),
+                                        colors = ButtonDefaults.buttonColors(containerColor = RoyalPurpleBright, contentColor = ObsidianDeep)
+                                    ) {
+                                        Icon(Icons.Default.UploadFile, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Submit Crypto Deposit", fontWeight = FontWeight.Bold)
                                     }
                                 }
-
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedTextField(
-                                    value = depAmountInput,
-                                    onValueChange = { depAmountInput = it.filter { ch -> ch.isDigit() }.take(6) },
-                                    label = { Text("Deposit Amount (₹${minDep.toInt()} – ₹${maxDep.toInt()})") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth().testTag("deposit_amount_input")
+                            } else {
+                                Text(
+                                    text = "1. Scan QR or copy Admin UPI ID. 2. Pay via GPay/PhonePe/Paytm. 3. Submit exact amount & 12-digit UTR below.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
                                 )
 
-                                Spacer(Modifier.height(10.dp))
-                                OutlinedTextField(
-                                    value = utrInput,
-                                    onValueChange = { utrInput = it.filter { ch -> ch.isLetterOrDigit() }.take(24) },
-                                    label = { Text("12-Digit UTR / UPI Reference ID") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth().testTag("deposit_utr_input")
-                                )
+                                if (activeUpi.isBlank()) {
+                                    Spacer(Modifier.height(12.dp))
+                                    InfoNoticeBanner("Admin UPI ID is not configured yet. Please wait for Admin to publish active payment settings.")
+                                } else {
+                                    Spacer(Modifier.height(14.dp))
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        if (customQrBitmap != null) {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                border = BorderStroke(2.dp, AmberGold),
+                                                color = SlateElevated
+                                            ) {
+                                                Image(
+                                                    bitmap = customQrBitmap,
+                                                    contentDescription = "Admin UPI QR Code",
+                                                    contentScale = ContentScale.Fit,
+                                                    modifier = Modifier.size(180.dp).padding(6.dp)
+                                                )
+                                            }
+                                        } else {
+                                            StyledQrCodeBlock(
+                                                payload = "upi://pay?pa=$activeUpi&pn=$merchant&cu=INR",
+                                                sizeDp = 160.dp
+                                            )
+                                        }
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(merchant, style = MaterialTheme.typography.titleSmall, color = GoldHighlight)
+                                    }
 
-                                Spacer(Modifier.height(10.dp))
-                                OutlinedButton(
-                                    onClick = {
-                                        pickReceiptLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    },
-                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("deposit_receipt_picker_btn")
-                                ) {
-                                    Icon(Icons.Default.PhotoLibrary, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(if (receiptBase64.isBlank()) "Attach Payment Screenshot (Optional)" else "Screenshot Attached (Tap to change)")
-                                }
+                                    Spacer(Modifier.height(12.dp))
+                                    CopyableChip(
+                                        label = "Active Admin UPI ID",
+                                        value = activeUpi,
+                                        onCopied = { viewModel.showToast(it) },
+                                        testTag = "copy_admin_upi_btn"
+                                    )
 
-                                Spacer(Modifier.height(14.dp))
-                                val amtDouble = depAmountInput.toDoubleOrNull() ?: 0.0
-                                Button(
-                                    onClick = {
-                                        viewModel.submitDeposit(
-                                            amount = amtDouble,
-                                            utrNumber = utrInput,
-                                            upiIdUsed = activeUpi,
-                                            screenshotBase64 = receiptBase64,
-                                            userName = user.name,
-                                            minDep = minDep,
-                                            maxDep = maxDep
-                                        )
-                                        utrInput = ""
-                                        receiptBase64 = ""
-                                    },
-                                    enabled = !isBusy && amtDouble >= minDep && utrInput.trim().length >= 8,
-                                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("submit_deposit_btn"),
-                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldWin, contentColor = ObsidianDeep)
-                                ) {
-                                    Icon(Icons.Default.UploadFile, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Submit Deposit for Verification", fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(12.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(100, 200, 500, 1000).forEach { amt ->
+                                            FilterChip(
+                                                selected = depAmountInput == amt.toString(),
+                                                onClick = { depAmountInput = amt.toString() },
+                                                label = { Text("₹$amt") },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = EmeraldWin,
+                                                    selectedLabelColor = ObsidianDeep,
+                                                    containerColor = SlateElevated,
+                                                    labelColor = TextSecondary
+                                                )
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = depAmountInput,
+                                        onValueChange = { depAmountInput = it.filter { ch -> ch.isDigit() }.take(6) },
+                                        label = { Text("Deposit Amount (₹${minDep.toInt()} – ₹${maxDep.toInt()})") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("deposit_amount_input")
+                                    )
+
+                                    Spacer(Modifier.height(10.dp))
+                                    OutlinedTextField(
+                                        value = utrInput,
+                                        onValueChange = { utrInput = it.filter { ch -> ch.isLetterOrDigit() }.take(24) },
+                                        label = { Text("12-Digit UTR / UPI Reference ID") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("deposit_utr_input")
+                                    )
+
+                                    Spacer(Modifier.height(10.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            pickReceiptLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("deposit_receipt_picker_btn")
+                                    ) {
+                                        Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(if (receiptBase64.isBlank()) "Attach Payment Screenshot (Optional)" else "Screenshot Attached (Tap to change)")
+                                    }
+
+                                    Spacer(Modifier.height(14.dp))
+                                    val amtDouble = depAmountInput.toDoubleOrNull() ?: 0.0
+                                    Button(
+                                        onClick = {
+                                            textToolbar.hide()
+                                            focusManager.clearFocus(force = true)
+                                            viewModel.submitDeposit(
+                                                amount = amtDouble,
+                                                utrNumber = utrInput,
+                                                upiIdUsed = activeUpi,
+                                                screenshotBase64 = receiptBase64,
+                                                userName = user.name,
+                                                minDep = minDep,
+                                                maxDep = maxDep,
+                                                paymentMethod = "UPI"
+                                            )
+                                            utrInput = ""
+                                            receiptBase64 = ""
+                                        },
+                                        enabled = !isBusy && amtDouble >= minDep && utrInput.trim().length >= 8,
+                                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("submit_deposit_btn"),
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldWin, contentColor = ObsidianDeep)
+                                    ) {
+                                        Icon(Icons.Default.UploadFile, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Submit Deposit for Verification", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
@@ -321,6 +507,7 @@ fun WalletScreen(
                     if (deposits.isNotEmpty()) {
                         item { Text("Your Deposit Requests", style = MaterialTheme.typography.titleMedium) }
                         items(deposits, key = { it.id }) { dep ->
+                            val methodTag = dep.paymentMethod.ifBlank { "UPI" }
                             ObsidianCard {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -328,7 +515,10 @@ fun WalletScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("${formatInr(dep.amount)} • UTR: ${dep.utrNumber}", style = MaterialTheme.typography.titleSmall)
+                                        Text("${formatInr(dep.amount)} ($methodTag) • ${dep.utrNumber.take(22)}", style = MaterialTheme.typography.titleSmall)
+                                        if (dep.cryptoAmount.isNotBlank()) {
+                                            Text("${dep.cryptoNetwork}: ${dep.cryptoAmount}", style = MaterialTheme.typography.labelSmall, color = RoyalPurpleBright)
+                                        }
                                         Text(formatFirestoreTimestamp(dep.createdAt), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                         if (dep.adminRemark.isNotBlank()) {
                                             Text("Note: ${dep.adminRemark}", style = MaterialTheme.typography.bodySmall, color = SkyInfo)
@@ -384,19 +574,24 @@ fun WalletScreen(
 
                             ObsidianCard(borderColor = SkyInfo.copy(alpha = 0.5f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.AccountBalance, contentDescription = null, tint = SkyInfo)
+                                    Icon(
+                                        imageVector = if (payoutMethod == "CRYPTO") Icons.Default.CurrencyBitcoin else Icons.Default.AccountBalance,
+                                        contentDescription = null,
+                                        tint = if (payoutMethod == "CRYPTO") RoyalPurpleBright else SkyInfo
+                                    )
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Manual Bank / UPI Withdrawal", style = MaterialTheme.typography.titleLarge)
+                                    Text("Manual Bank / UPI / Crypto Payout", style = MaterialTheme.typography.titleLarge)
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf("UPI", "BANK").forEach { method ->
+                                    listOf("UPI", "BANK", "CRYPTO").forEach { method ->
                                         FilterChip(
                                             selected = payoutMethod == method,
                                             onClick = { payoutMethod = method },
                                             label = { Text(method) },
+                                            modifier = Modifier.testTag("wd_method_${method.lowercase()}"),
                                             colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = AmberGold,
+                                                selectedContainerColor = if (method == "CRYPTO") RoyalPurpleBright else AmberGold,
                                                 selectedLabelColor = ObsidianDeep,
                                                 containerColor = SlateElevated,
                                                 labelColor = TextSecondary
@@ -416,31 +611,53 @@ fun WalletScreen(
                                 )
 
                                 Spacer(Modifier.height(10.dp))
-                                if (payoutMethod == "UPI") {
-                                    OutlinedTextField(
-                                        value = wdUpiInput,
-                                        onValueChange = { wdUpiInput = it.take(100) },
-                                        label = { Text("Your Verified UPI ID") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth().testTag("wd_upi_input")
-                                    )
-                                } else {
-                                    OutlinedTextField(
-                                        value = wdBankAccInput,
-                                        onValueChange = { wdBankAccInput = it.filter { ch -> ch.isDigit() }.take(24) },
-                                        label = { Text("Bank Account Number") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth().testTag("wd_bank_acc_input")
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    OutlinedTextField(
-                                        value = wdBankIfscInput,
-                                        onValueChange = { wdBankIfscInput = it.uppercase().take(15) },
-                                        label = { Text("IFSC Code") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth().testTag("wd_ifsc_input")
-                                    )
+                                when (payoutMethod) {
+                                    "UPI" -> {
+                                        OutlinedTextField(
+                                            value = wdUpiInput,
+                                            onValueChange = { wdUpiInput = it.take(100) },
+                                            label = { Text("Your Verified UPI ID") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth().testTag("wd_upi_input")
+                                        )
+                                    }
+                                    "BANK" -> {
+                                        OutlinedTextField(
+                                            value = wdBankAccInput,
+                                            onValueChange = { wdBankAccInput = it.filter { ch -> ch.isDigit() }.take(24) },
+                                            label = { Text("Bank Account Number") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth().testTag("wd_bank_acc_input")
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        OutlinedTextField(
+                                            value = wdBankIfscInput,
+                                            onValueChange = { wdBankIfscInput = it.uppercase().take(15) },
+                                            label = { Text("IFSC Code") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth().testTag("wd_ifsc_input")
+                                        )
+                                    }
+                                    else -> {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            listOf("USDT (TRC20)", "USDT (BEP20)", "TON").forEach { netOpt ->
+                                                FilterChip(
+                                                    selected = wdCryptoNetwork == netOpt,
+                                                    onClick = { wdCryptoNetwork = netOpt },
+                                                    label = { Text(netOpt, style = MaterialTheme.typography.labelSmall) }
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        OutlinedTextField(
+                                            value = wdCryptoAddress,
+                                            onValueChange = { wdCryptoAddress = it.take(140) },
+                                            label = { Text("Your $wdCryptoNetwork Receiving Address") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth().testTag("wd_crypto_addr_input")
+                                        )
+                                    }
                                 }
 
                                 Spacer(Modifier.height(12.dp))
@@ -460,7 +677,10 @@ fun WalletScreen(
                                         }
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                             Text("Net Payout to You", color = EmeraldHighlight, style = MaterialTheme.typography.titleSmall)
-                                            Text(formatInr(net, true), style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold, color = EmeraldHighlight))
+                                            val cryptoEst = if (payoutMethod == "CRYPTO") {
+                                                " (~${String.format(Locale.US, "%.2f", net / cryptoInrRate)} USDT)"
+                                            } else ""
+                                            Text("${formatInr(net, true)}$cryptoEst", style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold, color = EmeraldHighlight))
                                         }
                                     }
                                 }
@@ -468,6 +688,8 @@ fun WalletScreen(
                                 Spacer(Modifier.height(14.dp))
                                 Button(
                                     onClick = {
+                                        textToolbar.hide()
+                                        focusManager.clearFocus(force = true)
                                         viewModel.submitWithdrawal(
                                             grossAmount = gross,
                                             payoutMethod = payoutMethod,
@@ -475,7 +697,9 @@ fun WalletScreen(
                                             bankAccount = wdBankAccInput,
                                             bankIfsc = wdBankIfscInput,
                                             minWithdraw = minWd,
-                                            maxWithdraw = maxWd
+                                            maxWithdraw = maxWd,
+                                            cryptoNetwork = wdCryptoNetwork,
+                                            cryptoAddress = wdCryptoAddress
                                         )
                                     },
                                     enabled = !isBusy && gross >= minWd && gross <= user.winningBalance,
@@ -499,9 +723,12 @@ fun WalletScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("${wd.payoutMethod} • Net ${formatInr(wd.netPayoutAmount)} (Gross ${formatInr(wd.grossAmount)})", style = MaterialTheme.typography.titleSmall)
+                                        if (wd.payoutMethod == "CRYPTO" && wd.cryptoAddress.isNotBlank()) {
+                                            Text("${wd.cryptoNetwork}: ${wd.cryptoAddress.take(26)}...", style = MaterialTheme.typography.labelSmall, color = RoyalPurpleBright)
+                                        }
                                         Text(formatFirestoreTimestamp(wd.createdAt), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                         if (wd.payoutUtr.isNotBlank()) {
-                                            Text("Payout UTR: ${wd.payoutUtr}", style = MaterialTheme.typography.bodySmall, color = EmeraldHighlight)
+                                            Text("Payout Ref: ${wd.payoutUtr}", style = MaterialTheme.typography.bodySmall, color = EmeraldHighlight)
                                         }
                                         if (wd.adminRemark.isNotBlank()) {
                                             Text("Note: ${wd.adminRemark}", style = MaterialTheme.typography.bodySmall, color = SkyInfo)

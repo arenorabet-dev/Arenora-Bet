@@ -390,10 +390,29 @@ class ArenoraViewModel(
         screenshotBase64: String,
         userName: String,
         minDep: Double,
-        maxDep: Double
+        maxDep: Double,
+        paymentMethod: String = "UPI",
+        cryptoNetwork: String = "",
+        cryptoAmount: String = ""
     ) {
-        runMutation("Deposit submitted! Pending Admin UTR verification.") {
-            repository.submitDepositRequest(amount, utrNumber, upiIdUsed, screenshotBase64, userName, minDep, maxDep)
+        val label = if (paymentMethod == "CRYPTO") {
+            "Crypto deposit submitted! Pending Admin TxHash verification."
+        } else {
+            "Deposit submitted! Pending Admin UTR verification."
+        }
+        runMutation(label) {
+            repository.submitDepositRequest(
+                amount = amount,
+                utrNumber = utrNumber,
+                upiIdUsed = upiIdUsed,
+                screenshotBase64 = screenshotBase64,
+                userName = userName,
+                minDep = minDep,
+                maxDep = maxDep,
+                paymentMethod = paymentMethod,
+                cryptoNetwork = cryptoNetwork,
+                cryptoAmount = cryptoAmount
+            )
         }
     }
 
@@ -404,10 +423,22 @@ class ArenoraViewModel(
         bankAccount: String,
         bankIfsc: String,
         minWithdraw: Double,
-        maxWithdraw: Double
+        maxWithdraw: Double,
+        cryptoNetwork: String = "",
+        cryptoAddress: String = ""
     ) {
         runMutation("Withdrawal submitted! Pending manual payout.") {
-            repository.submitWithdrawalRequest(grossAmount, payoutMethod, upiId, bankAccount, bankIfsc, minWithdraw, maxWithdraw)
+            repository.submitWithdrawalRequest(
+                grossAmount = grossAmount,
+                payoutMethod = payoutMethod,
+                upiId = upiId,
+                bankAccount = bankAccount,
+                bankIfsc = bankIfsc,
+                minWithdraw = minWithdraw,
+                maxWithdraw = maxWithdraw,
+                cryptoNetwork = cryptoNetwork,
+                cryptoAddress = cryptoAddress
+            )
         }
     }
 
@@ -435,12 +466,28 @@ class ArenoraViewModel(
         maxWd: Double,
         bigSmallEnabled: Boolean,
         numberDrawEnabled: Boolean,
-        dailyBetLimit: Double
+        dailyBetLimit: Double,
+        cryptoEnabled: Boolean = false,
+        cryptoNetwork: String = "USDT (TRC20)",
+        cryptoWalletAddress: String = "",
+        cryptoInrRate: Double = 85.0
     ) {
-        runMutation("Payment & game settings saved.") {
+        runMutation("Payment, Crypto & game settings saved.") {
             repository.adminSaveAppConfig(
-                activeUpiId, merchantName, qrBase64, minDep, maxDep, minWd, maxWd,
-                bigSmallEnabled, numberDrawEnabled, dailyBetLimit
+                activeUpiId = activeUpiId,
+                merchantName = merchantName,
+                qrBase64 = qrBase64,
+                minDep = minDep,
+                maxDep = maxDep,
+                minWd = minWd,
+                maxWd = maxWd,
+                bigSmallEnabled = bigSmallEnabled,
+                numberDrawEnabled = numberDrawEnabled,
+                dailyBetLimit = dailyBetLimit,
+                cryptoEnabled = cryptoEnabled,
+                cryptoNetwork = cryptoNetwork,
+                cryptoWalletAddress = cryptoWalletAddress,
+                cryptoInrRate = cryptoInrRate
             )
         }
     }
@@ -525,6 +572,30 @@ class ArenoraViewModel(
     fun adminQuickOpenStandardRounds() {
         runMutation("Big/Small + Gali & Disawar live rounds synced!") {
             repository.ensureLiveGameRounds(bigSmallEnabled = true, numberDrawEnabled = true)
+        }
+    }
+
+    fun adminSetRoundSettlementMode(roundId: String, mode: String) {
+        runMutation("Round mode set to $mode.") {
+            repository.adminUpdateGameRoundSettlementMode(roundId, mode)
+        }
+    }
+
+    fun adminAutoSettleLeastPayoutRound(roundId: String) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.adminAutoSettleLeastPayoutRound(roundId)
+                    .onSuccess { outcome ->
+                        showToast("Auto-settled (Least Payout): Outcome $outcome!", isError = false)
+                    }
+                    .onFailure { err ->
+                        showToast(err.localizedMessage ?: "Auto-settlement failed", isError = true)
+                    }
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 

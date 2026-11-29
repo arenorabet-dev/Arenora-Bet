@@ -245,6 +245,10 @@ private fun AdminPaymentsSection(viewModel: ArenoraViewModel) {
     var upiId by remember(appConfig?.activeUpiId) { mutableStateOf(appConfig?.activeUpiId ?: "") }
     var merchantName by remember(appConfig?.merchantName) { mutableStateOf(appConfig?.merchantName ?: "Arenora Esports") }
     var qrBase64 by remember(appConfig?.upiQrImageBase64) { mutableStateOf(appConfig?.upiQrImageBase64 ?: "") }
+    var cryptoEnabled by remember(appConfig?.cryptoEnabled) { mutableStateOf(appConfig?.cryptoEnabled ?: false) }
+    var cryptoNetwork by remember(appConfig?.cryptoNetwork) { mutableStateOf(appConfig?.cryptoNetwork ?: "USDT (TRC20)") }
+    var cryptoWallet by remember(appConfig?.cryptoWalletAddress) { mutableStateOf(appConfig?.cryptoWalletAddress ?: "") }
+    var cryptoInrRate by remember(appConfig?.cryptoInrRate) { mutableStateOf((appConfig?.cryptoInrRate ?: 85.0).toString()) }
     var minDep by remember(appConfig?.minDeposit) { mutableStateOf((appConfig?.minDeposit ?: 50.0).toInt().toString()) }
     var maxDep by remember(appConfig?.maxDeposit) { mutableStateOf((appConfig?.maxDeposit ?: 50000.0).toInt().toString()) }
     var minWd by remember(appConfig?.minWithdraw) { mutableStateOf((appConfig?.minWithdraw ?: 200.0).toInt().toString()) }
@@ -277,7 +281,7 @@ private fun AdminPaymentsSection(viewModel: ArenoraViewModel) {
     ) {
         item {
             ObsidianCard(borderColor = EmeraldWin.copy(alpha = 0.5f)) {
-                Text("Payment UPI & Limit Settings", style = MaterialTheme.typography.titleLarge)
+                Text("Payment UPI, Crypto & Limit Settings", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = upiId,
@@ -303,6 +307,40 @@ private fun AdminPaymentsSection(viewModel: ArenoraViewModel) {
                     Spacer(Modifier.width(8.dp))
                     Text(if (qrBase64.isBlank()) "Upload UPI QR Image (Optional)" else "Custom QR Ready (Tap to replace)")
                 }
+
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Enable Crypto (USDT) Payments", fontWeight = FontWeight.SemiBold)
+                    Switch(checked = cryptoEnabled, onCheckedChange = { cryptoEnabled = it })
+                }
+                if (cryptoEnabled) {
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = cryptoNetwork,
+                        onValueChange = { cryptoNetwork = it.take(50) },
+                        label = { Text("Crypto Network (e.g. USDT (TRC20))") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = cryptoWallet,
+                        onValueChange = { cryptoWallet = it.take(140) },
+                        label = { Text("Admin Crypto Wallet Address") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_crypto_wallet_input")
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = cryptoInrRate,
+                        onValueChange = { cryptoInrRate = it },
+                        label = { Text("1 USDT = ₹ INR Rate") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -351,7 +389,7 @@ private fun AdminPaymentsSection(viewModel: ArenoraViewModel) {
                     Switch(checked = bigSmallEnabled, onCheckedChange = { bigSmallEnabled = it })
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Enable Number Draw Mini-Game")
+                    Text("Enable Gali / Disawar Mini-Game")
                     Switch(checked = numberDrawEnabled, onCheckedChange = { numberDrawEnabled = it })
                 }
                 Spacer(Modifier.height(10.dp))
@@ -367,7 +405,11 @@ private fun AdminPaymentsSection(viewModel: ArenoraViewModel) {
                             maxWd = maxWd.toDoubleOrNull() ?: 50000.0,
                             bigSmallEnabled = bigSmallEnabled,
                             numberDrawEnabled = numberDrawEnabled,
-                            dailyBetLimit = dailyLimit.toDoubleOrNull() ?: 10000.0
+                            dailyBetLimit = dailyLimit.toDoubleOrNull() ?: 10000.0,
+                            cryptoEnabled = cryptoEnabled,
+                            cryptoNetwork = cryptoNetwork,
+                            cryptoWalletAddress = cryptoWallet,
+                            cryptoInrRate = cryptoInrRate.toDoubleOrNull() ?: 85.0
                         )
                     },
                     enabled = !isBusy && upiId.trim().length >= 3,
@@ -376,24 +418,32 @@ private fun AdminPaymentsSection(viewModel: ArenoraViewModel) {
                 ) {
                     Icon(Icons.Default.Save, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Save Payment Settings", fontWeight = FontWeight.Bold)
+                    Text("Save Payment & Crypto Settings", fontWeight = FontWeight.Bold)
                 }
             }
         }
 
-        item { Text("Pending Manual UPI Deposits (${pendingDeposits.size})", style = MaterialTheme.typography.titleMedium) }
+        item { Text("Pending UPI & Crypto Deposits (${pendingDeposits.size})", style = MaterialTheme.typography.titleMedium) }
         if (pendingDeposits.isEmpty()) {
             item { InfoNoticeBanner("No pending deposit requests.") }
         } else {
             items(pendingDeposits, key = { it.id }) { dep ->
                 var remark by remember(dep.id) { mutableStateOf("") }
                 val receiptImg = remember(dep.screenshotBase64) { decodeBase64ToImageBitmap(dep.screenshotBase64) }
+                val isCrypto = dep.paymentMethod == "CRYPTO"
 
                 ObsidianCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
-                            Text("${dep.userName} • ${formatInr(dep.amount)}", style = MaterialTheme.typography.titleSmall)
-                            Text("UTR: ${dep.utrNumber} • ${formatFirestoreTimestamp(dep.createdAt)}", style = MaterialTheme.typography.bodySmall, color = GoldHighlight)
+                        Column(Modifier.weight(1f)) {
+                            Text("${dep.userName} • ${formatInr(dep.amount)} (${dep.paymentMethod.ifBlank { "UPI" }})", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "${if (isCrypto) "TxHash" else "UTR"}: ${dep.utrNumber} • ${formatFirestoreTimestamp(dep.createdAt)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = GoldHighlight
+                            )
+                            if (isCrypto && dep.cryptoAmount.isNotBlank()) {
+                                Text("${dep.cryptoNetwork}: ${dep.cryptoAmount}", style = MaterialTheme.typography.labelSmall, color = EmeraldHighlight)
+                            }
                         }
                         StatusPill("PENDING", GoldHighlight, AmberContainer)
                     }
@@ -448,20 +498,24 @@ private fun AdminPaymentsSection(viewModel: ArenoraViewModel) {
             items(pendingWithdrawals, key = { it.id }) { wd ->
                 var payoutUtr by remember(wd.id) { mutableStateOf("") }
                 var remark by remember(wd.id) { mutableStateOf("") }
+                val destLabel = when (wd.payoutMethod) {
+                    "UPI" -> wd.upiId
+                    "CRYPTO" -> "${wd.cryptoNetwork}: ${wd.cryptoAddress}"
+                    else -> "${wd.bankAccount} (${wd.bankIfsc})"
+                }
 
                 ObsidianCard {
                     Text("${wd.userName} • Net Payout ${formatInr(wd.netPayoutAmount, true)}", style = MaterialTheme.typography.titleSmall, color = EmeraldHighlight)
                     Text(
-                        text = "Gross ${formatInr(wd.grossAmount)} | TDS ${formatInr(wd.tdsAmount)} | ${wd.payoutMethod}: " +
-                            if (wd.payoutMethod == "UPI") wd.upiId else "${wd.bankAccount} (${wd.bankIfsc})",
+                        text = "Gross ${formatInr(wd.grossAmount)} | TDS ${formatInr(wd.tdsAmount)} | ${wd.payoutMethod}: $destLabel",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = payoutUtr,
-                        onValueChange = { payoutUtr = it.take(40) },
-                        label = { Text("Bank/UPI Payout UTR (required to Mark Paid)") },
+                        onValueChange = { payoutUtr = it.take(96) },
+                        label = { Text("Bank/UPI UTR or Crypto TxHash (required to Mark Paid)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )

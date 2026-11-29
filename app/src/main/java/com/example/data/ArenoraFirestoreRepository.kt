@@ -612,6 +612,7 @@ class ArenoraFirestoreRepository(
                             "title" to "Big / Small 3-Min Arena",
                             "periodCode" to periodCode,
                             "status" to "OPEN",
+                            "settlementMode" to "MANUAL",
                             "payoutMultiplier" to 1.95,
                             "singleNumberMultiplier" to 9.0,
                             "winningOutcome" to "",
@@ -647,6 +648,7 @@ class ArenoraFirestoreRepository(
                             "title" to "Gali Super Jodi",
                             "periodCode" to "GALI-$galiShort",
                             "status" to "OPEN",
+                            "settlementMode" to "MANUAL",
                             "payoutMultiplier" to 90.0,
                             "singleNumberMultiplier" to 9.0,
                             "winningOutcome" to "",
@@ -680,6 +682,7 @@ class ArenoraFirestoreRepository(
                             "title" to "Disawar Royal Jodi",
                             "periodCode" to "DSWR-$disawarShort",
                             "status" to "OPEN",
+                            "settlementMode" to "MANUAL",
                             "payoutMultiplier" to 90.0,
                             "singleNumberMultiplier" to 9.0,
                             "winningOutcome" to "",
@@ -722,9 +725,14 @@ class ArenoraFirestoreRepository(
                 val roundStatus = roundSnap.getString("status") ?: ""
                 if (roundStatus != "OPEN") throw IllegalStateException("Round is no longer open.")
 
+                val gameType = roundSnap.getString("gameType") ?: "BIG_SMALL"
                 val endsAtMillis = roundSnap.getLong("endsAtMillis") ?: 0L
-                if (endsAtMillis > 0L && System.currentTimeMillis() >= endsAtMillis) {
+                val remainingMillis = endsAtMillis - System.currentTimeMillis()
+                if (endsAtMillis > 0L && remainingMillis <= 0L) {
                     throw IllegalStateException("This round timer closed. Select the active live round.")
+                }
+                if (gameType == "BIG_SMALL" && endsAtMillis > 0L && remainingMillis <= 30_000L) {
+                    throw IllegalStateException("Betting is locked in the final 30 seconds of a Big/Small round.")
                 }
 
                 val minStake = roundSnap.getDouble("minStake") ?: 10.0
@@ -733,7 +741,6 @@ class ArenoraFirestoreRepository(
                     throw IllegalStateException("Stake must be between ₹${minStake.toInt()} and ₹${maxStake.toInt()}.")
                 }
 
-                val gameType = roundSnap.getString("gameType") ?: "BIG_SMALL"
                 val market = (roundSnap.getString("market") ?: "").ifBlank {
                     if (gameType == "BIG_SMALL") "BIG_SMALL" else "GALI"
                 }
@@ -854,19 +861,30 @@ class ArenoraFirestoreRepository(
         screenshotBase64: String,
         userName: String,
         minDep: Double,
-        maxDep: Double
+        maxDep: Double,
+        paymentMethod: String = "UPI",
+        cryptoNetwork: String = "",
+        cryptoAmount: String = ""
     ): Result<Unit> {
         val path = "deposits"
         return try {
             val validUid = requireUserId()
             val cleanUtr = utrNumber.trim()
+            val cleanMethod = if (paymentMethod.uppercase() == "CRYPTO") "CRYPTO" else "UPI"
             require(amount >= minDep && amount <= maxDep) {
                 "Deposit must be between ₹${minDep.toInt()} and ₹${maxDep.toInt()}."
             }
-            require(cleanUtr.length in 8..32 && cleanUtr.all { it.isLetterOrDigit() }) {
-                "Enter a valid 12-digit UTR / transaction reference."
+            if (cleanMethod == "CRYPTO") {
+                require(cleanUtr.length in 8..100 && cleanUtr.all { it.isLetterOrDigit() || it == '-' || it == '_' }) {
+                    "Enter a valid Crypto Transaction Hash (TxHash)."
+                }
+                require(upiIdUsed.trim().length >= 8) { "Admin Crypto Wallet Address is not configured." }
+            } else {
+                require(cleanUtr.length in 8..32 && cleanUtr.all { it.isLetterOrDigit() }) {
+                    "Enter a valid 12-digit UTR / transaction reference."
+                }
+                require(upiIdUsed.trim().length >= 3) { "Active Admin UPI ID is not configured." }
             }
-            require(upiIdUsed.trim().length >= 3) { "Active Admin UPI ID is not configured." }
             require(screenshotBase64.length <= 290_000) { "Screenshot size too large." }
 
             val docRef = db.collection("deposits").document()
@@ -874,8 +892,11 @@ class ArenoraFirestoreRepository(
                 "userId" to validUid,
                 "userName" to userName.ifBlank { "Player" },
                 "amount" to amount,
+                "paymentMethod" to cleanMethod,
+                "cryptoNetwork" to cryptoNetwork.trim().take(50),
+                "cryptoAmount" to cryptoAmount.trim().take(40),
                 "utrNumber" to cleanUtr,
-                "upiIdUsed" to upiIdUsed.trim(),
+                "upiIdUsed" to upiIdUsed.trim().take(140),
                 "status" to "PENDING",
                 "adminRemark" to "",
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -901,19 +922,26 @@ class ArenoraFirestoreRepository(
         bankAccount: String,
         bankIfsc: String,
         minWithdraw: Double,
-        maxWithdraw: Double
+        maxWithdraw: Double,
+        cryptoNetwork: String = "",
+        cryptoAddress: String = ""
     ): Result<Unit> {
         val path = "withdrawals"
         return try {
             val validUid = requireUserId()
+            val cleanMethod = payoutMethod.trim().uppercase()
+            require(cleanMethod in listOf("UPI", "BANK", "CRYPTO")) { "Select UPI, BANK, or CRYPTO." }
             require(grossAmount >= minWithdraw && grossAmount <= maxWithdraw) {
                 "Withdrawal must be between ₹${minWithdraw.toInt()} and ₹${maxWithdraw.toInt()}."
             }
-            if (payoutMethod == "UPI") {
-                require(upiId.contains("@") && upiId.trim().length >= 5) { "Enter a valid UPI ID." }
-            } else {
-                require(bankAccount.trim().length >= 6 && bankIfsc.trim().length >= 8) {
+            when (cleanMethod) {
+                "UPI" -> require(upiId.contains("@") && upiId.trim().length >= 5) { "Enter a valid UPI ID." }
+                "BANK" -> require(bankAccount.trim().length >= 6 && bankIfsc.trim().length >= 8) {
                     "Enter a valid Bank Account Number and IFSC code."
+                }
+                "CRYPTO" -> {
+                    require(cryptoNetwork.trim().isNotEmpty()) { "Select or enter a Crypto Network." }
+                    require(cryptoAddress.trim().length in 10..140) { "Enter a valid Crypto Wallet Address." }
                 }
             }
 
@@ -952,10 +980,12 @@ class ArenoraFirestoreRepository(
                         "grossAmount" to grossAmount,
                         "tdsAmount" to tdsAmount,
                         "netPayoutAmount" to netPayout,
-                        "payoutMethod" to payoutMethod,
+                        "payoutMethod" to cleanMethod,
                         "upiId" to upiId.trim(),
                         "bankAccount" to bankAccount.trim(),
                         "bankIfsc" to bankIfsc.trim().uppercase(),
+                        "cryptoNetwork" to cryptoNetwork.trim().take(50),
+                        "cryptoAddress" to cryptoAddress.trim().take(140),
                         "status" to "PENDING",
                         "payoutUtr" to "",
                         "adminRemark" to "",
@@ -973,7 +1003,7 @@ class ArenoraFirestoreRepository(
                         "tdsAmount" to tdsAmount,
                         "netAmount" to netPayout,
                         "referenceId" to wdRef.id.take(24),
-                        "description" to "$payoutMethod payout request (30% TDS: ₹${tdsAmount.toInt()})",
+                        "description" to "$cleanMethod payout request (30% TDS: ₹${tdsAmount.toInt()})",
                         "status" to "PENDING",
                         "createdAt" to FieldValue.serverTimestamp()
                     )
@@ -1054,15 +1084,27 @@ class ArenoraFirestoreRepository(
         maxWd: Double,
         bigSmallEnabled: Boolean,
         numberDrawEnabled: Boolean,
-        dailyBetLimit: Double
+        dailyBetLimit: Double,
+        cryptoEnabled: Boolean = false,
+        cryptoNetwork: String = "USDT (TRC20)",
+        cryptoWalletAddress: String = "",
+        cryptoInrRate: Double = 85.0
     ): Result<Unit> {
         val path = "app_config/payments"
         return try {
             requireUserId()
             require(activeUpiId.trim().length >= 3) { "Enter a valid Admin UPI ID." }
+            if (cryptoEnabled) {
+                require(cryptoWalletAddress.trim().length >= 8) { "Enter your Crypto Wallet Address when Crypto is enabled." }
+                require(cryptoInrRate > 0.0) { "Enter a positive INR rate per Crypto unit." }
+            }
             val payload = mutableMapOf<String, Any>(
                 "activeUpiId" to activeUpiId.trim(),
                 "merchantName" to merchantName.trim().ifBlank { "Arenora Esports" },
+                "cryptoEnabled" to cryptoEnabled,
+                "cryptoNetwork" to cryptoNetwork.trim().ifBlank { "USDT (TRC20)" }.take(50),
+                "cryptoWalletAddress" to cryptoWalletAddress.trim().take(140),
+                "cryptoInrRate" to cryptoInrRate.coerceAtLeast(1.0),
                 "minDeposit" to minDep.coerceAtLeast(10.0),
                 "maxDeposit" to maxDep.coerceAtLeast(minDep),
                 "minWithdraw" to minWd.coerceAtLeast(100.0),
@@ -1076,7 +1118,11 @@ class ArenoraFirestoreRepository(
                 payload["upiQrImageBase64"] = qrBase64
             }
             db.collection("app_config").document("payments").set(payload).await()
-            writeAuditLog("UPDATE_PAYMENT_CONFIG", "SYSTEM", "Updated UPI to $activeUpiId & limits")
+            writeAuditLog(
+                "UPDATE_PAYMENT_CONFIG",
+                "SYSTEM",
+                "Updated UPI=$activeUpiId, Crypto=$cryptoEnabled ($cryptoNetwork) & limits"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1129,6 +1175,7 @@ class ArenoraFirestoreRepository(
                 val targetUserId = depSnap.getString("userId") ?: ""
                 val targetAmount = depSnap.getDouble("amount") ?: 0.0
                 val utr = depSnap.getString("utrNumber") ?: ""
+                val payMethod = depSnap.getString("paymentMethod") ?: "UPI"
 
                 val userRef = db.collection("users").document(targetUserId)
                 val userSnap = tx.get(userRef)
@@ -1141,7 +1188,8 @@ class ArenoraFirestoreRepository(
                 val txReferrerSnap = txReferrerRef?.let { tx.get(it) }
 
                 val finalRemark = remark.trim().ifBlank {
-                    if (approve) "UTR verified & credited" else "UTR could not be verified"
+                    if (approve) "${if (payMethod == "CRYPTO") "TxHash" else "UTR"} verified & credited"
+                    else "${if (payMethod == "CRYPTO") "TxHash" else "UTR"} could not be verified"
                 }
 
                 tx.update(
@@ -1195,8 +1243,8 @@ class ArenoraFirestoreRepository(
                             "amount" to targetAmount,
                             "tdsAmount" to 0.0,
                             "netAmount" to targetAmount,
-                            "referenceId" to utr,
-                            "description" to "Manual UPI Deposit Approved (UTR: $utr)",
+                            "referenceId" to utr.take(90),
+                            "description" to "Manual $payMethod Deposit Approved (Ref: ${utr.take(24)})",
                             "status" to "APPROVED",
                             "createdAt" to FieldValue.serverTimestamp()
                         )
@@ -1807,6 +1855,7 @@ class ArenoraFirestoreRepository(
                 "title" to title.trim(),
                 "periodCode" to periodCode.trim(),
                 "status" to "OPEN",
+                "settlementMode" to "MANUAL",
                 "payoutMultiplier" to multiplier.coerceAtLeast(1.1),
                 "singleNumberMultiplier" to singleNumberMultiplier.coerceIn(1.0, 10.0),
                 "winningOutcome" to "",
@@ -1829,7 +1878,59 @@ class ArenoraFirestoreRepository(
         }
     }
 
-    suspend fun adminSettleGameRound(roundId: String, winningOutcome: String): Result<Unit> {
+    suspend fun adminUpdateGameRoundSettlementMode(roundId: String, mode: String): Result<Unit> {
+        val path = "game_rounds/$roundId"
+        return try {
+            requireUserId()
+            val cleanMode = if (mode.uppercase() == "AUTO") "AUTO" else "MANUAL"
+            db.collection("game_rounds").document(roundId).update(
+                mapOf(
+                    "settlementMode" to cleanMode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLog("GAME_ROUND_MODE", "SYSTEM", "Round $roundId settlementMode -> $cleanMode")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminAutoSettleLeastPayoutRound(roundId: String): Result<String> {
+        val path = "game_rounds/$roundId"
+        return try {
+            requireUserId()
+            val roundSnap = db.collection("game_rounds").document(roundId).get().await()
+            if (!roundSnap.exists()) throw IllegalStateException("Round not found.")
+            if (roundSnap.getString("status") == "SETTLED") throw IllegalStateException("Round already settled.")
+
+            val gameType = roundSnap.getString("gameType") ?: "BIG_SMALL"
+            val entriesSnap = db.collection("game_entries")
+                .whereEqualTo("roundId", roundId)
+                .get()
+                .await()
+            val entries = entriesSnap.toObjects(GameEntry::class.java)
+            val summary = LeastPayoutEngine.summarizeRoundPool(gameType, entries)
+            val chosenOutcome = summary.leastPayoutOutcome
+
+            adminSettleGameRound(roundId, chosenOutcome, isAutoMode = true).getOrThrow()
+            Result.success(chosenOutcome)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminSettleGameRound(
+        roundId: String,
+        winningOutcome: String,
+        isAutoMode: Boolean = false
+    ): Result<Unit> {
         val path = "game_rounds/$roundId"
         return try {
             requireUserId()
@@ -1901,6 +2002,7 @@ class ArenoraFirestoreRepository(
                     roundRef,
                     mapOf(
                         "status" to "SETTLED",
+                        "settlementMode" to if (isAutoMode) "AUTO" else (roundSnap.getString("settlementMode") ?: "MANUAL"),
                         "winningOutcome" to cleanOutcome,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -1944,7 +2046,11 @@ class ArenoraFirestoreRepository(
                 }
             }.await()
 
-            writeAuditLog("GAME_ROUND_SETTLED", "SYSTEM", "Settled round $roundId with $settledOutcomeLabel")
+            writeAuditLog(
+                if (isAutoMode) "GAME_ROUND_AUTO_SETTLED" else "GAME_ROUND_SETTLED",
+                "SYSTEM",
+                "Settled round $roundId (${if (isAutoMode) "AUTO Least-Payout" else "MANUAL"}) -> $settledOutcomeLabel"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

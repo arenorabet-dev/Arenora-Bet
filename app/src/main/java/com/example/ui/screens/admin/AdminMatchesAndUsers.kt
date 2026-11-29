@@ -1,7 +1,12 @@
 package com.example.ui.screens.admin
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,19 +14,27 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,10 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.LeastPayoutEngine
+import com.example.data.RoundPoolSummary
 import com.example.data.Tournament
 import com.example.data.UserProfile
 import com.example.ui.ArenoraViewModel
@@ -56,9 +73,16 @@ import com.example.ui.theme.EmeraldHighlight
 import com.example.ui.theme.EmeraldWin
 import com.example.ui.theme.GoldHighlight
 import com.example.ui.theme.ObsidianDeep
+import com.example.ui.theme.RoyalPurple
+import com.example.ui.theme.RoyalPurpleBright
+import com.example.ui.theme.RoyalPurpleContainer
+import com.example.ui.theme.SkyContainer
 import com.example.ui.theme.SkyInfo
+import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
+import com.example.ui.theme.TabularNumberStyle
+import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
 @Composable
@@ -66,6 +90,7 @@ fun AdminMatchesSection(viewModel: ArenoraViewModel) {
     val tournaments by viewModel.tournaments.collectAsStateWithLifecycle()
     val allRegs by viewModel.allRegistrations.collectAsStateWithLifecycle()
     val rounds by viewModel.gameRounds.collectAsStateWithLifecycle()
+    val allEntries by viewModel.allGameEntries.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     // Create Tournament state
@@ -317,38 +342,119 @@ fun AdminMatchesSection(viewModel: ArenoraViewModel) {
         }
 
         items(rounds.filter { it.status == "OPEN" }, key = { it.id }) { round ->
-            var outcome by remember(round.id) { mutableStateOf(if (round.gameType == "BIG_SMALL") "7" else "07") }
-            ObsidianCard {
-                Text("${round.title} (${round.periodCode}) • ${round.market.ifBlank { round.gameType }}", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(6.dp))
-                if (round.gameType == "BIG_SMALL") {
-                    Text("Pick Winning Digit (0–4 = SMALL, 5–9 = BIG):", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                    Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        (0..4).forEach { d ->
-                            FilterChip(
-                                selected = outcome == d.toString(),
-                                onClick = { outcome = d.toString() },
-                                label = { Text(d.toString()) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+            val roundEntries = remember(allEntries, round.id) {
+                allEntries.filter { it.roundId == round.id && it.status == "OPEN" }
+            }
+            val poolSummary = remember(round.id, round.gameType, roundEntries) {
+                LeastPayoutEngine.summarizeRoundPool(round.gameType, roundEntries)
+            }
+            val currentMode = round.settlementMode.ifBlank { "MANUAL" }
+            var outcome by remember(round.id) {
+                mutableStateOf(
+                    if (round.gameType == "BIG_SMALL") poolSummary.leastPayoutOutcome else poolSummary.leastPayoutOutcome
+                )
+            }
+
+            ObsidianCard(
+                borderColor = if (currentMode == "AUTO") RoyalPurpleBright.copy(alpha = 0.7f) else AmberGold.copy(alpha = 0.45f)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(round.title, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        Text(
+                            text = "${round.periodCode} • ${round.market.ifBlank { round.gameType }}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        (5..9).forEach { d ->
-                            FilterChip(
-                                selected = outcome == d.toString(),
-                                onClick = { outcome = d.toString() },
-                                label = { Text(d.toString()) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
+                    StatusPill(
+                        text = if (currentMode == "AUTO") "AUTO MODE" else "MANUAL MODE",
+                        color = if (currentMode == "AUTO") RoyalPurpleBright else GoldHighlight,
+                        containerColor = if (currentMode == "AUTO") RoyalPurpleContainer else AmberContainer
+                    )
                 }
+
+                Spacer(Modifier.height(8.dp))
+
+                // Settlement Mode Toggle (Manual vs Auto Least-Payout)
+                Text("Settlement Mode", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = currentMode == "MANUAL",
+                        onClick = { viewModel.adminSetRoundSettlementMode(round.id, "MANUAL") },
+                        enabled = !isBusy,
+                        leadingIcon = { Icon(Icons.Default.Gavel, contentDescription = null) },
+                        label = { Text("Manual Pick") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AmberGold,
+                            selectedLabelColor = ObsidianDeep,
+                            containerColor = SlateElevated,
+                            labelColor = TextSecondary
+                        )
+                    )
+                    FilterChip(
+                        selected = currentMode == "AUTO",
+                        onClick = { viewModel.adminSetRoundSettlementMode(round.id, "AUTO") },
+                        enabled = !isBusy,
+                        leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
+                        label = { Text("Auto (Least Payout)") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = RoyalPurpleBright,
+                            selectedLabelColor = ObsidianDeep,
+                            containerColor = SlateElevated,
+                            labelColor = TextSecondary
+                        )
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Live Bet Pool Breakdown
+                AdminRoundPoolCard(
+                    gameType = round.gameType,
+                    poolSummary = poolSummary,
+                    selectedOutcome = outcome,
+                    onSelectOutcome = { outcome = it }
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                // 1-Tap Auto-Settle (Least Payout) Action
+                Button(
+                    onClick = { viewModel.adminAutoSettleLeastPayoutRound(round.id) },
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("admin_auto_settle_${round.id}"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RoyalPurpleBright,
+                        contentColor = ObsidianDeep
+                    )
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Auto-Settle Least Payout (${poolSummary.leastPayoutOutcome} • Pay ${formatInr(poolSummary.leastPayoutAmount)})",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = SlateBorder)
+                Spacer(Modifier.height(10.dp))
+
                 OutlinedTextField(
                     value = outcome,
                     onValueChange = { outcome = it.uppercase().take(20) },
-                    label = { Text(if (round.gameType == "BIG_SMALL") "Outcome (0–9, BIG, or SMALL)" else "Winning Jodi (00–99)") },
+                    label = { Text(if (round.gameType == "BIG_SMALL") "Manual Outcome (0–9, BIG, or SMALL)" else "Manual Winning Jodi (00–99)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -362,14 +468,199 @@ fun AdminMatchesSection(viewModel: ArenoraViewModel) {
                                 kotlin.random.Random.nextInt(0, 100).toString().padStart(2, '0')
                             }
                         },
-                        modifier = Modifier.height(46.dp)
-                    ) { Text("Random") }
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Icon(Icons.Default.Casino, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Random")
+                    }
                     Button(
                         onClick = { viewModel.adminSettleGameRound(round.id, outcome) },
                         enabled = !isBusy && outcome.isNotBlank(),
-                        modifier = Modifier.weight(1f).height(46.dp),
+                        modifier = Modifier.weight(1f).height(48.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldWin, contentColor = ObsidianDeep)
-                    ) { Text("Settle & Credit Winners", fontWeight = FontWeight.Bold) }
+                    ) { Text("Manual Settle & Credit", fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminRoundPoolCard(
+    gameType: String,
+    poolSummary: RoundPoolSummary,
+    selectedOutcome: String,
+    onSelectOutcome: (String) -> Unit
+) {
+    Surface(
+        color = SlateElevated.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, SlateBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Live Bet Pool Breakdown", style = MaterialTheme.typography.labelLarge, color = GoldHighlight)
+                Text(
+                    text = "${poolSummary.totalTickets} Bets • ${formatInr(poolSummary.totalStake)}",
+                    style = TabularNumberStyle.copy(color = EmeraldHighlight, fontWeight = FontWeight.Bold)
+                )
+            }
+
+            Surface(
+                color = EmeraldContainer.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, EmeraldWin.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Suggested Least Payout:", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    Text(
+                        text = "#${poolSummary.leastPayoutOutcome} (Liability ${formatInr(poolSummary.leastPayoutAmount)})",
+                        style = TabularNumberStyle.copy(color = EmeraldHighlight, fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+
+            if (gameType == "BIG_SMALL") {
+                val bigStake = poolSummary.stakeBySelection["BIG"] ?: 0.0
+                val bigCnt = poolSummary.ticketsBySelection["BIG"] ?: 0
+                val smallStake = poolSummary.stakeBySelection["SMALL"] ?: 0.0
+                val smallCnt = poolSummary.ticketsBySelection["SMALL"] ?: 0
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        color = SlateCard,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.4f)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text("BIG (5–9)", style = MaterialTheme.typography.labelMedium, color = GoldHighlight)
+                            Text(formatInr(bigStake), style = TabularNumberStyle.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
+                            Text("$bigCnt ticket(s)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                    }
+                    Surface(
+                        color = SlateCard,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, SkyInfo.copy(alpha = 0.4f)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text("SMALL (0–4)", style = MaterialTheme.typography.labelMedium, color = SkyInfo)
+                            Text(formatInr(smallStake), style = TabularNumberStyle.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
+                            Text("$smallCnt ticket(s)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                    }
+                }
+
+                Text("Tap a digit (0–9) to inspect liability or pre-fill manual result:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                val minPay = poolSummary.outcomeLiabilities.minOfOrNull { it.totalPayoutLiability } ?: 0.0
+                listOf((0..4).toList(), (5..9).toList()).forEach { rowDigits ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        rowDigits.forEach { d ->
+                            val item = poolSummary.outcomeLiabilities.find { it.outcome == d.toString() }
+                            val isLowest = item != null && kotlin.math.abs(item.totalPayoutLiability - minPay) < 0.01
+                            val isSelected = selectedOutcome == d.toString()
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        when {
+                                            isSelected -> AmberGold.copy(alpha = 0.28f)
+                                            isLowest -> EmeraldContainer.copy(alpha = 0.55f)
+                                            else -> SlateCard
+                                        }
+                                    )
+                                    .border(
+                                        1.dp,
+                                        when {
+                                            isSelected -> GoldHighlight
+                                            isLowest -> EmeraldWin
+                                            else -> SlateBorder
+                                        },
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { onSelectOutcome(d.toString()) }
+                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = d.toString(),
+                                        style = TabularNumberStyle.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isLowest) EmeraldHighlight else TextPrimary
+                                        )
+                                    )
+                                    Text(
+                                        text = "₹${(item?.directStake ?: 0.0).toInt()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = GoldHighlight,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "Pay ₹${(item?.totalPayoutLiability ?: 0.0).toInt()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isLowest) EmeraldHighlight else TextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                val activeJodis = poolSummary.outcomeLiabilities
+                    .filter { it.directStake > 0.0 }
+                    .sortedByDescending { it.totalPayoutLiability }
+
+                if (activeJodis.isEmpty()) {
+                    Text(
+                        "No Jodi bets placed yet. Any 00–99 Jodi currently has ₹0 payout liability.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                } else {
+                    Text(
+                        "Active Jodi Bets (tap to pick) • ${100 - activeJodis.size} un-bet Jodis have ₹0 payout:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                    activeJodis.take(12).forEach { jodi ->
+                        val isSelected = selectedOutcome == jodi.outcome
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) AmberGold.copy(alpha = 0.2f) else SlateCard)
+                                .border(1.dp, if (isSelected) GoldHighlight else SlateBorder, RoundedCornerShape(10.dp))
+                                .clickable { onSelectOutcome(jodi.outcome) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Jodi #${jodi.outcome} (${jodi.ticketCount} bet)",
+                                style = TabularNumberStyle.copy(color = GoldHighlight, fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = "Staked ${formatInr(jodi.directStake)} → Pay ${formatInr(jodi.totalPayoutLiability)}",
+                                style = TabularNumberStyle.copy(color = TextPrimary)
+                            )
+                        }
+                    }
                 }
             }
         }

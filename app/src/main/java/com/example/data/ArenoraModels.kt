@@ -13,6 +13,10 @@ data class AppConfig(
     val activeUpiId: String = "",
     val merchantName: String = "Arenora Esports",
     val upiQrImageBase64: String = "",
+    val cryptoEnabled: Boolean = false,
+    val cryptoNetwork: String = "USDT (TRC20)",
+    val cryptoWalletAddress: String = "",
+    val cryptoInrRate: Double = 85.0,
     val minDeposit: Double = 50.0,
     val maxDeposit: Double = 50000.0,
     val minWithdraw: Double = 200.0,
@@ -107,6 +111,9 @@ data class DepositRequest(
     val userId: String = "",
     val userName: String = "",
     val amount: Double = 0.0,
+    val paymentMethod: String = "UPI",
+    val cryptoNetwork: String = "",
+    val cryptoAmount: String = "",
     val utrNumber: String = "",
     val upiIdUsed: String = "",
     val screenshotBase64: String = "",
@@ -129,6 +136,8 @@ data class WithdrawalRequest(
     val upiId: String = "",
     val bankAccount: String = "",
     val bankIfsc: String = "",
+    val cryptoNetwork: String = "",
+    val cryptoAddress: String = "",
     val status: String = "PENDING",
     val payoutUtr: String = "",
     val adminRemark: String = "",
@@ -161,6 +170,7 @@ data class GameRound(
     val title: String = "",
     val periodCode: String = "",
     val status: String = "OPEN",
+    val settlementMode: String = "MANUAL",
     val payoutMultiplier: Double = 1.95,
     val singleNumberMultiplier: Double = 9.0,
     val winningOutcome: String = "",
@@ -330,12 +340,109 @@ object ArenoraCompliance {
     const val TERMS_AND_PRIVACY_TEXT = """1. Eligibility & Restricted Jurisdictions (18+)
 You must be 18 years or older to participate on Arenora. Users residing in restricted Indian states (Andhra Pradesh, Assam, Nagaland, Odisha, Sikkim, and Telangana) or any jurisdiction prohibiting paid skill/esports contests are strictly barred from depositing or joining paid matches.
 
-2. Manual UPI Deposits & UTR Verification
-All deposits are processed manually via the active Admin UPI ID / QR published in the Wallet screen. Submitting duplicate, tampered, or invalid 12-digit UTR numbers may result in permanent account suspension.
+2. Manual UPI & Crypto Deposits (UTR / TxHash Verification)
+All deposits are processed manually via the active Admin UPI ID / QR or approved Crypto Wallet published in the Wallet screen. Submitting duplicate, tampered, or invalid UTR / TxHash references may result in permanent account suspension.
 
-3. Withdrawals, KYC & Section 194BA TDS
-Only verified Winning Balance is eligible for withdrawal to your Bank Account or UPI ID after Admin KYC verification (PAN + Govt ID). Net winnings are subject to 30% TDS under Section 194BA of the Income Tax Act.
+3. Withdrawals (UPI / Bank / Crypto), KYC & Section 194BA TDS
+Only verified Winning Balance is eligible for withdrawal to your Bank Account, UPI ID, or Crypto Wallet after Admin KYC verification (PAN + Govt ID). Net winnings are subject to 30% TDS under Section 194BA of the Income Tax Act.
 
 4. Fair Play & Responsible Gaming
 Play responsibly. Financial risk involved. Do not share room credentials outside your registered lobby. Admin audit logs record every wallet adjustment, payout approval, and match settlement."""
+}
+
+data class OutcomeLiability(
+    val outcome: String,
+    val directStake: Double,
+    val totalPayoutLiability: Double,
+    val ticketCount: Int
+)
+
+data class RoundPoolSummary(
+    val totalStake: Double,
+    val totalTickets: Int,
+    val stakeBySelection: Map<String, Double>,
+    val ticketsBySelection: Map<String, Int>,
+    val outcomeLiabilities: List<OutcomeLiability>,
+    val leastPayoutOutcome: String,
+    val leastPayoutAmount: Double
+)
+
+object LeastPayoutEngine {
+    fun summarizeRoundPool(
+        gameType: String,
+        entries: List<GameEntry>,
+        randomSeed: Int = kotlin.random.Random.nextInt()
+    ): RoundPoolSummary {
+        val openEntries = entries.filter { it.status == "OPEN" }
+        val stakeBySel = mutableMapOf<String, Double>()
+        val ticketsBySel = mutableMapOf<String, Int>()
+        var totalStake = 0.0
+
+        openEntries.forEach { e ->
+            val key = normalizeSelection(gameType, e.selection)
+            totalStake += e.stake
+            stakeBySel[key] = (stakeBySel[key] ?: 0.0) + e.stake
+            ticketsBySel[key] = (ticketsBySel[key] ?: 0) + 1
+        }
+
+        val candidates: List<String> = if (gameType == "BIG_SMALL") {
+            (0..9).map { it.toString() }
+        } else {
+            (0..99).map { it.toString().padStart(2, '0') }
+        }
+
+        val liabilities = candidates.map { outcome ->
+            if (gameType == "BIG_SMALL") {
+                val digit = outcome.toInt()
+                val sizeKey = if (digit >= 5) "BIG" else "SMALL"
+                val matching = openEntries.filter { e ->
+                    val sel = e.selection.trim().uppercase()
+                    sel == outcome || sel == sizeKey
+                }
+                val direct = stakeBySel[outcome] ?: 0.0
+                val totalPay = matching.sumOf { it.potentialPayout }
+                OutcomeLiability(
+                    outcome = outcome,
+                    directStake = direct,
+                    totalPayoutLiability = totalPay,
+                    ticketCount = matching.size
+                )
+            } else {
+                val matching = openEntries.filter { e ->
+                    normalizeSelection("NUMBER_DRAW", e.selection) == outcome
+                }
+                OutcomeLiability(
+                    outcome = outcome,
+                    directStake = stakeBySel[outcome] ?: 0.0,
+                    totalPayoutLiability = matching.sumOf { it.potentialPayout },
+                    ticketCount = matching.size
+                )
+            }
+        }
+
+        val minLiability = liabilities.minOf { it.totalPayoutLiability }
+        val tied = liabilities.filter { kotlin.math.abs(it.totalPayoutLiability - minLiability) < 0.001 }
+        val pickedIndex = kotlin.math.abs(randomSeed) % tied.size
+        val best = tied[pickedIndex]
+
+        return RoundPoolSummary(
+            totalStake = totalStake,
+            totalTickets = openEntries.size,
+            stakeBySelection = stakeBySel,
+            ticketsBySelection = ticketsBySel,
+            outcomeLiabilities = liabilities,
+            leastPayoutOutcome = best.outcome,
+            leastPayoutAmount = best.totalPayoutLiability
+        )
+    }
+
+    private fun normalizeSelection(gameType: String, raw: String): String {
+        val clean = raw.trim().uppercase()
+        return if (gameType == "BIG_SMALL") {
+            clean
+        } else {
+            val digits = clean.filter { it.isDigit() }
+            if (digits.isNotEmpty()) digits.padStart(2, '0') else clean
+        }
+    }
 }

@@ -476,3 +476,97 @@ test("Verified users can initialize OPEN Big/Small & Gali/Disawar slots, cannot 
     })
   );
 });
+
+test("Verified users can submit Crypto deposits/withdrawals and Admin can configure Crypto & AUTO settlement", async () => {
+  const now = pastDate(2000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db
+      .collection("users")
+      .doc(ALICE_UID)
+      .set(validUserPayload(ALICE_UID, { depositBalance: 500, winningBalance: 1000, kycStatus: "VERIFIED" }));
+  });
+
+  const aliceDb = verifiedAlice();
+  const adminDb = adminContext().firestore();
+
+  // Admin configures UPI + Crypto settings
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("payments").set({
+      activeUpiId: "arenora@okicici",
+      merchantName: "Arenora Esports",
+      cryptoEnabled: true,
+      cryptoNetwork: "USDT (TRC20)",
+      cryptoWalletAddress: "TXYZ1234567890abcdefghijklmnopqr",
+      cryptoInrRate: 85.0,
+      minDeposit: 50,
+      maxDeposit: 50000,
+      minWithdraw: 200,
+      maxWithdraw: 50000,
+      bigSmallEnabled: true,
+      numberDrawEnabled: true,
+      dailyBetLimit: 10000,
+      updatedAt: now,
+    })
+  );
+
+  // Verified Alice submits Crypto deposit with 64-char TxHash
+  await assertSucceeds(
+    aliceDb.collection("deposits").doc("dep_crypto_1").set({
+      userId: ALICE_UID,
+      userName: "Alice Gamer",
+      amount: 1700,
+      paymentMethod: "CRYPTO",
+      cryptoNetwork: "USDT (TRC20)",
+      cryptoAmount: "20 USDT",
+      utrNumber: "0x" + "a".repeat(62),
+      upiIdUsed: "TXYZ1234567890abcdefghijklmnopqr",
+      status: "PENDING",
+      adminRemark: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Verified Alice submits Crypto withdrawal
+  await assertSucceeds(
+    aliceDb.collection("withdrawals").doc("wd_crypto_1").set({
+      userId: ALICE_UID,
+      userName: "Alice Gamer",
+      grossAmount: 500,
+      tdsAmount: 150,
+      netPayoutAmount: 350,
+      payoutMethod: "CRYPTO",
+      upiId: "",
+      bankAccount: "",
+      bankIfsc: "",
+      cryptoNetwork: "USDT (TRC20)",
+      cryptoAddress: "T999999999999999999999999999999999",
+      status: "PENDING",
+      payoutUtr: "",
+      adminRemark: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Admin creates & toggles round settlementMode to AUTO
+  await assertSucceeds(
+    adminDb.collection("game_rounds").doc("GALI_AUTO_1").set({
+      gameType: "NUMBER_DRAW",
+      market: "GALI",
+      title: "Gali Super Jodi",
+      periodCode: "GALI-AUTO",
+      status: "OPEN",
+      settlementMode: "AUTO",
+      payoutMultiplier: 90.0,
+      singleNumberMultiplier: 9.0,
+      winningOutcome: "",
+      minStake: 10,
+      maxStake: 10000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+

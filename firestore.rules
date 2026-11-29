@@ -46,10 +46,14 @@ service cloud.firestore {
     // --- Validation Helpers ---
     function isValidAppConfig(data) {
       return data.keys().hasAll(['activeUpiId', 'merchantName', 'minDeposit', 'maxDeposit', 'minWithdraw', 'maxWithdraw', 'bigSmallEnabled', 'numberDrawEnabled', 'dailyBetLimit', 'updatedAt']) &&
-             data.keys().hasOnly(['activeUpiId', 'merchantName', 'upiQrImageBase64', 'minDeposit', 'maxDeposit', 'minWithdraw', 'maxWithdraw', 'bigSmallEnabled', 'numberDrawEnabled', 'dailyBetLimit', 'updatedAt']) &&
+             data.keys().hasOnly(['activeUpiId', 'merchantName', 'upiQrImageBase64', 'cryptoEnabled', 'cryptoNetwork', 'cryptoWalletAddress', 'cryptoInrRate', 'minDeposit', 'maxDeposit', 'minWithdraw', 'maxWithdraw', 'bigSmallEnabled', 'numberDrawEnabled', 'dailyBetLimit', 'updatedAt']) &&
              data.activeUpiId is string && data.activeUpiId.size() >= 3 && data.activeUpiId.size() <= 100 &&
              data.merchantName is string && data.merchantName.size() >= 2 && data.merchantName.size() <= 80 &&
              (!('upiQrImageBase64' in data) || (data.upiQrImageBase64 is string && data.upiQrImageBase64.size() <= 300000)) &&
+             (!('cryptoEnabled' in data) || data.cryptoEnabled is bool) &&
+             (!('cryptoNetwork' in data) || (data.cryptoNetwork is string && data.cryptoNetwork.size() <= 50)) &&
+             (!('cryptoWalletAddress' in data) || (data.cryptoWalletAddress is string && data.cryptoWalletAddress.size() <= 140)) &&
+             (!('cryptoInrRate' in data) || (data.cryptoInrRate is number && data.cryptoInrRate > 0)) &&
              data.minDeposit is number && data.minDeposit >= 1 &&
              data.maxDeposit is number && data.maxDeposit >= data.minDeposit &&
              data.minWithdraw is number && data.minWithdraw >= 1 &&
@@ -185,12 +189,15 @@ service cloud.firestore {
 
     function isValidDeposit(data) {
       return data.keys().hasAll(['userId', 'userName', 'amount', 'utrNumber', 'upiIdUsed', 'status', 'adminRemark', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['userId', 'userName', 'amount', 'utrNumber', 'upiIdUsed', 'screenshotBase64', 'status', 'adminRemark', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'userName', 'amount', 'paymentMethod', 'cryptoNetwork', 'cryptoAmount', 'utrNumber', 'upiIdUsed', 'screenshotBase64', 'status', 'adminRemark', 'createdAt', 'updatedAt']) &&
              data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
              data.amount is number && data.amount >= 10 && data.amount <= 100000 &&
-             data.utrNumber is string && data.utrNumber.size() >= 8 && data.utrNumber.size() <= 32 &&
-             data.upiIdUsed is string && data.upiIdUsed.size() >= 3 && data.upiIdUsed.size() <= 100 &&
+             (!('paymentMethod' in data) || data.paymentMethod in ['UPI', 'CRYPTO']) &&
+             (!('cryptoNetwork' in data) || (data.cryptoNetwork is string && data.cryptoNetwork.size() <= 50)) &&
+             (!('cryptoAmount' in data) || (data.cryptoAmount is string && data.cryptoAmount.size() <= 40)) &&
+             data.utrNumber is string && data.utrNumber.size() >= 8 && data.utrNumber.size() <= 100 &&
+             data.upiIdUsed is string && data.upiIdUsed.size() >= 3 && data.upiIdUsed.size() <= 140 &&
              (!('screenshotBase64' in data) || (data.screenshotBase64 is string && data.screenshotBase64.size() <= 300000)) &&
              data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
              data.adminRemark is string && data.adminRemark.size() <= 200 &&
@@ -200,18 +207,20 @@ service cloud.firestore {
 
     function isValidWithdrawal(data) {
       return data.keys().hasAll(['userId', 'userName', 'grossAmount', 'tdsAmount', 'netPayoutAmount', 'payoutMethod', 'upiId', 'bankAccount', 'bankIfsc', 'status', 'payoutUtr', 'adminRemark', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['userId', 'userName', 'grossAmount', 'tdsAmount', 'netPayoutAmount', 'payoutMethod', 'upiId', 'bankAccount', 'bankIfsc', 'status', 'payoutUtr', 'adminRemark', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'userName', 'grossAmount', 'tdsAmount', 'netPayoutAmount', 'payoutMethod', 'upiId', 'bankAccount', 'bankIfsc', 'cryptoNetwork', 'cryptoAddress', 'status', 'payoutUtr', 'adminRemark', 'createdAt', 'updatedAt']) &&
              data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
              data.grossAmount is number && data.grossAmount >= 100 && data.grossAmount <= 100000 &&
              data.tdsAmount is number && data.tdsAmount >= 0 &&
              data.netPayoutAmount is number && data.netPayoutAmount >= 0 &&
-             data.payoutMethod in ['UPI', 'BANK'] &&
+             data.payoutMethod in ['UPI', 'BANK', 'CRYPTO'] &&
              data.upiId is string && data.upiId.size() <= 100 &&
              data.bankAccount is string && data.bankAccount.size() <= 30 &&
              data.bankIfsc is string && data.bankIfsc.size() <= 20 &&
+             (!('cryptoNetwork' in data) || (data.cryptoNetwork is string && data.cryptoNetwork.size() <= 50)) &&
+             (!('cryptoAddress' in data) || (data.cryptoAddress is string && data.cryptoAddress.size() <= 140)) &&
              data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
-             data.payoutUtr is string && data.payoutUtr.size() <= 40 &&
+             data.payoutUtr is string && data.payoutUtr.size() <= 100 &&
              data.adminRemark is string && data.adminRemark.size() <= 200 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -226,7 +235,7 @@ service cloud.firestore {
              data.amount is number && data.amount >= 0 &&
              data.tdsAmount is number && data.tdsAmount >= 0 &&
              data.netAmount is number && data.netAmount >= 0 &&
-             data.referenceId is string && data.referenceId.size() >= 1 && data.referenceId.size() <= 80 &&
+             data.referenceId is string && data.referenceId.size() >= 1 && data.referenceId.size() <= 100 &&
              data.description is string && data.description.size() >= 1 && data.description.size() <= 250 &&
              data.status in ['PENDING', 'APPROVED', 'REJECTED', 'COMPLETED', 'REVOKED'] &&
              data.createdAt is timestamp && data.createdAt <= request.time;
@@ -234,12 +243,13 @@ service cloud.firestore {
 
     function isValidGameRound(data) {
       return data.keys().hasAll(['gameType', 'title', 'periodCode', 'status', 'payoutMultiplier', 'winningOutcome', 'minStake', 'maxStake', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['gameType', 'market', 'title', 'periodCode', 'status', 'payoutMultiplier', 'singleNumberMultiplier', 'winningOutcome', 'minStake', 'maxStake', 'endsAtMillis', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['gameType', 'market', 'title', 'periodCode', 'status', 'settlementMode', 'payoutMultiplier', 'singleNumberMultiplier', 'winningOutcome', 'minStake', 'maxStake', 'endsAtMillis', 'createdAt', 'updatedAt']) &&
              data.gameType in ['BIG_SMALL', 'NUMBER_DRAW'] &&
              (!('market' in data) || (data.market is string && data.market.size() <= 30)) &&
              data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
              data.periodCode is string && data.periodCode.size() >= 2 && data.periodCode.size() <= 40 &&
              data.status in ['OPEN', 'CLOSED', 'SETTLED'] &&
+             (!('settlementMode' in data) || data.settlementMode in ['MANUAL', 'AUTO']) &&
              data.payoutMultiplier is number && data.payoutMultiplier >= 1 &&
              (!('singleNumberMultiplier' in data) || (data.singleNumberMultiplier is number && data.singleNumberMultiplier >= 1 && data.singleNumberMultiplier <= 10)) &&
              data.winningOutcome is string && data.winningOutcome.size() <= 20 &&
