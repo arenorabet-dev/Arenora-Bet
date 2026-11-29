@@ -1,0 +1,586 @@
+package com.example.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.UserProfile
+import com.example.ui.ArenoraViewModel
+import com.example.ui.MainTab
+import com.example.ui.WalletModeTab
+import com.example.ui.components.CopyableChip
+import com.example.ui.components.InfoNoticeBanner
+import com.example.ui.components.ObsidianCard
+import com.example.ui.components.StatusPill
+import com.example.ui.components.StyledQrCodeBlock
+import com.example.ui.components.decodeBase64ToImageBitmap
+import com.example.ui.components.encodeUriToBase64
+import com.example.ui.components.formatFirestoreTimestamp
+import com.example.ui.components.formatInr
+import com.example.ui.theme.AmberContainer
+import com.example.ui.theme.AmberGold
+import com.example.ui.theme.CrimsonAlert
+import com.example.ui.theme.CrimsonContainer
+import com.example.ui.theme.EmeraldContainer
+import com.example.ui.theme.EmeraldHighlight
+import com.example.ui.theme.EmeraldWin
+import com.example.ui.theme.GoldHighlight
+import com.example.ui.theme.ObsidianDeep
+import com.example.ui.theme.SkyInfo
+import com.example.ui.theme.SlateBorder
+import com.example.ui.theme.SlateCard
+import com.example.ui.theme.SlateElevated
+import com.example.ui.theme.TabularNumberStyle
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+
+@Composable
+fun WalletScreen(
+    user: UserProfile,
+    selectedWalletMode: WalletModeTab,
+    viewModel: ArenoraViewModel,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val appConfig by viewModel.appConfig.collectAsStateWithLifecycle()
+    val deposits by viewModel.userDeposits.collectAsStateWithLifecycle()
+    val withdrawals by viewModel.userWithdrawals.collectAsStateWithLifecycle()
+    val transactions by viewModel.userTransactions.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+
+    val minDep = appConfig?.minDeposit ?: 50.0
+    val maxDep = appConfig?.maxDeposit ?: 50000.0
+    val minWd = appConfig?.minWithdraw ?: 200.0
+    val maxWd = appConfig?.maxWithdraw ?: 50000.0
+
+    var depAmountInput by remember { mutableStateOf("200") }
+    var utrInput by remember { mutableStateOf("") }
+    var receiptBase64 by remember { mutableStateOf("") }
+
+    var payoutMethod by remember { mutableStateOf("UPI") }
+    var wdAmountInput by remember { mutableStateOf("500") }
+    var wdUpiInput by remember(user.savedUpiId) { mutableStateOf(user.savedUpiId) }
+    var wdBankAccInput by remember(user.savedBankAccount) { mutableStateOf(user.savedBankAccount) }
+    var wdBankIfscInput by remember(user.savedBankIfsc) { mutableStateOf(user.savedBankIfsc) }
+
+    val pickReceiptLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val encoded = encodeUriToBase64(context, uri)
+            if (encoded != null) {
+                receiptBase64 = encoded
+                viewModel.showToast("Payment receipt attached.")
+            } else {
+                viewModel.showToast("Could not process image. Try a smaller screenshot.", isError = true)
+            }
+        }
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            WalletModeTab.entries.forEach { tab ->
+                FilterChip(
+                    selected = selectedWalletMode == tab,
+                    onClick = { viewModel.openWalletMode(tab) },
+                    label = { Text(tab.label) },
+                    modifier = Modifier.testTag("wallet_tab_${tab.name.lowercase()}"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AmberGold,
+                        selectedLabelColor = ObsidianDeep,
+                        containerColor = SlateCard,
+                        labelColor = TextSecondary
+                    )
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Segmented Wallet Balances Summary
+            item {
+                ObsidianCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text("Deposit", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            Text(formatInr(user.depositBalance), style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold, color = SkyInfo))
+                        }
+                        Column {
+                            Text("Winnings (Withdrawable)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            Text(formatInr(user.winningBalance), style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold, color = EmeraldHighlight))
+                        }
+                        Column {
+                            Text("Bonus", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            Text(formatInr(user.bonusBalance), style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold, color = GoldHighlight))
+                        }
+                    }
+                }
+            }
+
+            when (selectedWalletMode) {
+                WalletModeTab.DEPOSIT -> {
+                    item {
+                        val activeUpi = appConfig?.activeUpiId ?: ""
+                        val merchant = appConfig?.merchantName ?: "Arenora Esports"
+                        val customQrBitmap = remember(appConfig?.upiQrImageBase64) {
+                            decodeBase64ToImageBitmap(appConfig?.upiQrImageBase64 ?: "")
+                        }
+
+                        ObsidianCard(borderColor = EmeraldWin.copy(alpha = 0.5f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.QrCode2, contentDescription = null, tint = AmberGold)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Manual UPI QR / UTR Deposit", style = MaterialTheme.typography.titleLarge)
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "1. Scan QR or copy Admin UPI ID. 2. Pay via GPay/PhonePe/Paytm. 3. Submit exact amount & 12-digit UTR below.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+
+                            if (activeUpi.isBlank()) {
+                                Spacer(Modifier.height(12.dp))
+                                InfoNoticeBanner("Admin UPI ID is not configured yet. Please wait for Admin to publish active payment settings.")
+                            } else {
+                                Spacer(Modifier.height(14.dp))
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    if (customQrBitmap != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            border = BorderStroke(2.dp, AmberGold),
+                                            color = SlateElevated
+                                        ) {
+                                            Image(
+                                                bitmap = customQrBitmap,
+                                                contentDescription = "Admin UPI QR Code",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.size(180.dp).padding(6.dp)
+                                            )
+                                        }
+                                    } else {
+                                        StyledQrCodeBlock(
+                                            payload = "upi://pay?pa=$activeUpi&pn=$merchant&cu=INR",
+                                            sizeDp = 160.dp
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(merchant, style = MaterialTheme.typography.titleSmall, color = GoldHighlight)
+                                }
+
+                                Spacer(Modifier.height(12.dp))
+                                CopyableChip(
+                                    label = "Active Admin UPI ID",
+                                    value = activeUpi,
+                                    onCopied = { viewModel.showToast(it) },
+                                    testTag = "copy_admin_upi_btn"
+                                )
+
+                                Spacer(Modifier.height(12.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(100, 200, 500, 1000).forEach { amt ->
+                                        FilterChip(
+                                            selected = depAmountInput == amt.toString(),
+                                            onClick = { depAmountInput = amt.toString() },
+                                            label = { Text("₹$amt") },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = EmeraldWin,
+                                                selectedLabelColor = ObsidianDeep,
+                                                containerColor = SlateElevated,
+                                                labelColor = TextSecondary
+                                            )
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = depAmountInput,
+                                    onValueChange = { depAmountInput = it.filter { ch -> ch.isDigit() }.take(6) },
+                                    label = { Text("Deposit Amount (₹${minDep.toInt()} – ₹${maxDep.toInt()})") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("deposit_amount_input")
+                                )
+
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = utrInput,
+                                    onValueChange = { utrInput = it.filter { ch -> ch.isLetterOrDigit() }.take(24) },
+                                    label = { Text("12-Digit UTR / UPI Reference ID") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("deposit_utr_input")
+                                )
+
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        pickReceiptLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("deposit_receipt_picker_btn")
+                                ) {
+                                    Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (receiptBase64.isBlank()) "Attach Payment Screenshot (Optional)" else "Screenshot Attached (Tap to change)")
+                                }
+
+                                Spacer(Modifier.height(14.dp))
+                                val amtDouble = depAmountInput.toDoubleOrNull() ?: 0.0
+                                Button(
+                                    onClick = {
+                                        viewModel.submitDeposit(
+                                            amount = amtDouble,
+                                            utrNumber = utrInput,
+                                            upiIdUsed = activeUpi,
+                                            screenshotBase64 = receiptBase64,
+                                            userName = user.name,
+                                            minDep = minDep,
+                                            maxDep = maxDep
+                                        )
+                                        utrInput = ""
+                                        receiptBase64 = ""
+                                    },
+                                    enabled = !isBusy && amtDouble >= minDep && utrInput.trim().length >= 8,
+                                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("submit_deposit_btn"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldWin, contentColor = ObsidianDeep)
+                                ) {
+                                    Icon(Icons.Default.UploadFile, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Submit Deposit for Verification", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    if (deposits.isNotEmpty()) {
+                        item { Text("Your Deposit Requests", style = MaterialTheme.typography.titleMedium) }
+                        items(deposits, key = { it.id }) { dep ->
+                            ObsidianCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${formatInr(dep.amount)} • UTR: ${dep.utrNumber}", style = MaterialTheme.typography.titleSmall)
+                                        Text(formatFirestoreTimestamp(dep.createdAt), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                        if (dep.adminRemark.isNotBlank()) {
+                                            Text("Note: ${dep.adminRemark}", style = MaterialTheme.typography.bodySmall, color = SkyInfo)
+                                        }
+                                    }
+                                    StatusPill(
+                                        text = dep.status,
+                                        color = when (dep.status) {
+                                            "APPROVED" -> EmeraldHighlight
+                                            "REJECTED" -> CrimsonAlert
+                                            else -> GoldHighlight
+                                        },
+                                        containerColor = when (dep.status) {
+                                            "APPROVED" -> EmeraldContainer
+                                            "REJECTED" -> CrimsonContainer
+                                            else -> AmberContainer
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                WalletModeTab.WITHDRAW -> {
+                    item {
+                        if (user.kycStatus != "VERIFIED") {
+                            ObsidianCard(borderColor = AmberGold.copy(alpha = 0.6f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = AmberGold)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("KYC Required for Withdrawals", style = MaterialTheme.typography.titleMedium, color = GoldHighlight)
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "Current KYC status: ${user.kycStatus}. Submit your PAN & Govt ID in Profile so Admin can verify your account before payouts.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Button(
+                                    onClick = { viewModel.selectTab(MainTab.PROFILE) },
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("wd_goto_kyc_btn"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = ObsidianDeep)
+                                ) {
+                                    Text("Complete KYC in Profile", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        } else {
+                            val gross = wdAmountInput.toDoubleOrNull() ?: 0.0
+                            val tds = gross * 0.30
+                            val net = (gross - tds).coerceAtLeast(0.0)
+
+                            ObsidianCard(borderColor = SkyInfo.copy(alpha = 0.5f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.AccountBalance, contentDescription = null, tint = SkyInfo)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Manual Bank / UPI Withdrawal", style = MaterialTheme.typography.titleLarge)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("UPI", "BANK").forEach { method ->
+                                        FilterChip(
+                                            selected = payoutMethod == method,
+                                            onClick = { payoutMethod = method },
+                                            label = { Text(method) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = AmberGold,
+                                                selectedLabelColor = ObsidianDeep,
+                                                containerColor = SlateElevated,
+                                                labelColor = TextSecondary
+                                            )
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = wdAmountInput,
+                                    onValueChange = { wdAmountInput = it.filter { ch -> ch.isDigit() }.take(6) },
+                                    label = { Text("Withdraw Gross Amount (₹${minWd.toInt()} – ₹${maxWd.toInt()})") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("wd_amount_input")
+                                )
+
+                                Spacer(Modifier.height(10.dp))
+                                if (payoutMethod == "UPI") {
+                                    OutlinedTextField(
+                                        value = wdUpiInput,
+                                        onValueChange = { wdUpiInput = it.take(100) },
+                                        label = { Text("Your Verified UPI ID") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("wd_upi_input")
+                                    )
+                                } else {
+                                    OutlinedTextField(
+                                        value = wdBankAccInput,
+                                        onValueChange = { wdBankAccInput = it.filter { ch -> ch.isDigit() }.take(24) },
+                                        label = { Text("Bank Account Number") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("wd_bank_acc_input")
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = wdBankIfscInput,
+                                        onValueChange = { wdBankIfscInput = it.uppercase().take(15) },
+                                        label = { Text("IFSC Code") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("wd_ifsc_input")
+                                    )
+                                }
+
+                                Spacer(Modifier.height(12.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SlateElevated,
+                                    border = BorderStroke(1.dp, SlateBorder)
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Gross Withdrawal", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                                            Text(formatInr(gross, true), style = TabularNumberStyle)
+                                        }
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("TDS (30% u/s 194BA)", color = CrimsonAlert, style = MaterialTheme.typography.bodySmall)
+                                            Text("-${formatInr(tds, true)}", style = TabularNumberStyle.copy(color = CrimsonAlert))
+                                        }
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Net Payout to You", color = EmeraldHighlight, style = MaterialTheme.typography.titleSmall)
+                                            Text(formatInr(net, true), style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold, color = EmeraldHighlight))
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(14.dp))
+                                Button(
+                                    onClick = {
+                                        viewModel.submitWithdrawal(
+                                            grossAmount = gross,
+                                            payoutMethod = payoutMethod,
+                                            upiId = wdUpiInput,
+                                            bankAccount = wdBankAccInput,
+                                            bankIfsc = wdBankIfscInput,
+                                            minWithdraw = minWd,
+                                            maxWithdraw = maxWd
+                                        )
+                                    },
+                                    enabled = !isBusy && gross >= minWd && gross <= user.winningBalance,
+                                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("submit_withdraw_btn"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = ObsidianDeep)
+                                ) {
+                                    Text("Request Manual Payout (${formatInr(net)})", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    if (withdrawals.isNotEmpty()) {
+                        item { Text("Your Withdrawal Requests", style = MaterialTheme.typography.titleMedium) }
+                        items(withdrawals, key = { it.id }) { wd ->
+                            ObsidianCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${wd.payoutMethod} • Net ${formatInr(wd.netPayoutAmount)} (Gross ${formatInr(wd.grossAmount)})", style = MaterialTheme.typography.titleSmall)
+                                        Text(formatFirestoreTimestamp(wd.createdAt), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                        if (wd.payoutUtr.isNotBlank()) {
+                                            Text("Payout UTR: ${wd.payoutUtr}", style = MaterialTheme.typography.bodySmall, color = EmeraldHighlight)
+                                        }
+                                        if (wd.adminRemark.isNotBlank()) {
+                                            Text("Note: ${wd.adminRemark}", style = MaterialTheme.typography.bodySmall, color = SkyInfo)
+                                        }
+                                    }
+                                    StatusPill(
+                                        text = wd.status,
+                                        color = when (wd.status) {
+                                            "APPROVED" -> EmeraldHighlight
+                                            "REJECTED" -> CrimsonAlert
+                                            else -> GoldHighlight
+                                        },
+                                        containerColor = when (wd.status) {
+                                            "APPROVED" -> EmeraldContainer
+                                            "REJECTED" -> CrimsonContainer
+                                            else -> AmberContainer
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                WalletModeTab.PASSBOOK -> {
+                    item {
+                        val totalTds = withdrawals.filter { it.status == "APPROVED" }.sumOf { it.tdsAmount }
+                        ObsidianCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.ReceiptLong, contentDescription = null, tint = AmberGold)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Total TDS Paid (194BA)", style = MaterialTheme.typography.titleSmall)
+                                }
+                                Text(formatInr(totalTds, true), style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold, color = GoldHighlight))
+                            }
+                        }
+                    }
+
+                    if (transactions.isEmpty()) {
+                        item { InfoNoticeBanner("Your wallet ledger is empty.") }
+                    } else {
+                        items(transactions, key = { it.id }) { tx ->
+                            val isCredit = tx.type in listOf("DEPOSIT", "TOURNAMENT_WIN", "GAME_WIN", "WITHDRAWAL_REFUND", "REFERRAL_BONUS")
+                            ObsidianCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(tx.description, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            text = "${tx.type} • ${tx.walletBucket} • ${formatFirestoreTimestamp(tx.createdAt)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = "${if (isCredit) "+" else "-"}${formatInr(tx.amount)}",
+                                            style = TabularNumberStyle.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isCredit) EmeraldHighlight else GoldHighlight
+                                            )
+                                        )
+                                        Text(tx.status, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

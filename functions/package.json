@@ -1,0 +1,12 @@
+{
+  "name": "arenora-functions",
+  "description": "Cloud Functions for Arenora Email MX verification and atomic INR referral rewards",
+  "engines": {
+    "node": "20"
+  },
+  "dependencies": {
+    "disposable-email-domains": "^1.0.62",
+    "firebase-admin": "^12.7.0",
+    "firebase-functions": "^5.1.1"
+  }
+}

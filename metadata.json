@@ -1,0 +1,6 @@
+{
+  "name": "Arenora Bet",
+  "description": "Real-money Free Fire esports tournament, Big/Small & Gali/Disawar gaming wallet app powered by Firebase Auth and Cloud Firestore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,362 @@
+{
+  "entities": {
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Platform payment settings and mini-game controls managed by Admin.",
+      "type": "object",
+      "properties": {
+        "activeUpiId": { "type": "string", "description": "Active Admin UPI ID for manual deposits." },
+        "merchantName": { "type": "string", "description": "Merchant display name for UPI payments." },
+        "upiQrImageBase64": { "type": "string", "description": "Optional base64 QR image uploaded by Admin." },
+        "minDeposit": { "type": "number", "description": "Minimum deposit in INR." },
+        "maxDeposit": { "type": "number", "description": "Maximum deposit in INR." },
+        "minWithdraw": { "type": "number", "description": "Minimum withdrawal in INR." },
+        "maxWithdraw": { "type": "number", "description": "Maximum withdrawal in INR." },
+        "bigSmallEnabled": { "type": "boolean", "description": "Enable/disable Big/Small mini-game." },
+        "numberDrawEnabled": { "type": "boolean", "description": "Enable/disable Number Draw mini-game." },
+        "dailyBetLimit": { "type": "number", "description": "Maximum daily mini-game stake per round." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["activeUpiId", "merchantName", "minDeposit", "maxDeposit", "minWithdraw", "maxWithdraw", "bigSmallEnabled", "numberDrawEnabled", "dailyBetLimit", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Platform announcement banner published by Admin.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "active", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User account, wallet balances, KYC, and compliance state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["USER", "ADMIN"] },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "BANNED"] },
+        "kycStatus": { "type": "string", "enum": ["UNVERIFIED", "PENDING", "VERIFIED", "REJECTED"] },
+        "kycPanNumber": { "type": "string" },
+        "kycGovIdNumber": { "type": "string" },
+        "kycDocSummary": { "type": "string" },
+        "kycImageBase64": { "type": "string" },
+        "depositBalance": { "type": "number" },
+        "winningBalance": { "type": "number" },
+        "bonusBalance": { "type": "number" },
+        "savedUpiId": { "type": "string" },
+        "savedBankAccount": { "type": "string" },
+        "savedBankIfsc": { "type": "string" },
+        "referralCode": { "type": "string" },
+        "referredBy": { "type": "string" },
+        "referralRewarded": { "type": "boolean" },
+        "ageAndStateDeclared": { "type": "boolean" },
+        "tcAccepted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "email", "phone", "role", "accountStatus", "kycStatus", "depositBalance", "winningBalance", "bonusBalance", "referralCode", "referralRewarded", "ageAndStateDeclared", "tcAccepted", "createdAt", "updatedAt"]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "description": "Free Fire custom room tournament.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "mode": { "type": "string", "enum": ["SOLO", "DUO", "SQUAD"] },
+        "mapName": { "type": "string" },
+        "entryFee": { "type": "number" },
+        "prizePool": { "type": "number" },
+        "perKillReward": { "type": "number" },
+        "maxSlots": { "type": "number" },
+        "filledSlots": { "type": "number" },
+        "startTimeLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["UPCOMING", "LIVE", "COMPLETED", "CANCELLED"] },
+        "roomId": { "type": "string" },
+        "roomPassword": { "type": "string" },
+        "roomReleased": { "type": "boolean" },
+        "resultSummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "mode", "mapName", "entryFee", "prizePool", "perKillReward", "maxSlots", "filledSlots", "startTimeLabel", "status", "roomId", "roomPassword", "roomReleased", "resultSummary", "createdAt", "updatedAt"]
+    },
+    "TournamentRegistration": {
+      "title": "TournamentRegistration",
+      "description": "Player registration for a Free Fire tournament.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "ign": { "type": "string" },
+        "uid": { "type": "string" },
+        "entryFeePaid": { "type": "number" },
+        "kills": { "type": "number" },
+        "prizeWon": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tournamentId", "userId", "userName", "ign", "uid", "entryFeePaid", "kills", "prizeWon", "createdAt"]
+    },
+    "DepositRequest": {
+      "title": "DepositRequest",
+      "description": "Manual UPI QR/ID deposit submission with 12-digit UTR.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "amount": { "type": "number" },
+        "utrNumber": { "type": "string" },
+        "upiIdUsed": { "type": "string" },
+        "screenshotBase64": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "adminRemark": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "amount", "utrNumber", "upiIdUsed", "status", "adminRemark", "createdAt", "updatedAt"]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "Manual Bank/UPI withdrawal request with 30% TDS calculation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "grossAmount": { "type": "number" },
+        "tdsAmount": { "type": "number" },
+        "netPayoutAmount": { "type": "number" },
+        "payoutMethod": { "type": "string", "enum": ["UPI", "BANK"] },
+        "upiId": { "type": "string" },
+        "bankAccount": { "type": "string" },
+        "bankIfsc": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "payoutUtr": { "type": "string" },
+        "adminRemark": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "grossAmount", "tdsAmount", "netPayoutAmount", "payoutMethod", "upiId", "bankAccount", "bankIfsc", "status", "payoutUtr", "adminRemark", "createdAt", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable wallet passbook ledger item.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "type": { "type": "string" },
+        "walletBucket": { "type": "string", "enum": ["DEPOSIT", "WINNING", "BONUS"] },
+        "amount": { "type": "number" },
+        "tdsAmount": { "type": "number" },
+        "netAmount": { "type": "number" },
+        "referenceId": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "COMPLETED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "walletBucket", "amount", "tdsAmount", "netAmount", "referenceId", "description", "status", "createdAt"]
+    },
+    "GameRound": {
+      "title": "GameRound",
+      "description": "Big/Small or Number Draw round configured and settled by Admin.",
+      "type": "object",
+      "properties": {
+        "gameType": { "type": "string", "enum": ["BIG_SMALL", "NUMBER_DRAW"] },
+        "title": { "type": "string" },
+        "periodCode": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "CLOSED", "SETTLED"] },
+        "payoutMultiplier": { "type": "number" },
+        "winningOutcome": { "type": "string" },
+        "minStake": { "type": "number" },
+        "maxStake": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["gameType", "title", "periodCode", "status", "payoutMultiplier", "winningOutcome", "minStake", "maxStake", "createdAt", "updatedAt"]
+    },
+    "GameEntry": {
+      "title": "GameEntry",
+      "description": "Player entry on a Big/Small or Number Draw round.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "roundId": { "type": "string" },
+        "gameType": { "type": "string", "enum": ["BIG_SMALL", "NUMBER_DRAW"] },
+        "selection": { "type": "string" },
+        "stake": { "type": "number" },
+        "potentialPayout": { "type": "number" },
+        "status": { "type": "string", "enum": ["OPEN", "WON", "LOST"] },
+        "payout": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "roundId", "gameType", "selection", "stake", "potentialPayout", "status", "payout", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Support or payment/match dispute ticket.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "category": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "subject": { "type": "string" },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "CLOSED"] },
+        "adminReply": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "category", "referenceId", "subject", "message", "status", "adminReply", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable admin audit log entry.",
+      "type": "object",
+      "properties": {
+        "adminId": { "type": "string" },
+        "adminEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetUserId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminId", "adminEmail", "action", "targetUserId", "details", "createdAt"]
+    },
+    "ReferralSettings": {
+      "title": "ReferralSettings",
+      "description": "Admin-configurable real INR referral tier rules and qualifying criteria.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "qualifyingAction": { "type": "string", "enum": ["FIRST_APPROVED_DEPOSIT", "FIRST_PAID_TOURNAMENT"] },
+        "minQualifyingAmount": { "type": "number" },
+        "rewardWalletBucket": { "type": "string", "enum": ["BONUS", "WINNING"] },
+        "tier1Max": { "type": "number" },
+        "tier1RewardInr": { "type": "number" },
+        "tier2Max": { "type": "number" },
+        "tier2RewardInr": { "type": "number" },
+        "tier3RewardInr": { "type": "number" },
+        "commissionPercent": { "type": "number" },
+        "maxRewardsPerUser": { "type": "number" },
+        "wageringRuleNote": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "qualifyingAction", "minQualifyingAmount", "rewardWalletBucket", "tier1Max", "tier1RewardInr", "tier2Max", "tier2RewardInr", "tier3RewardInr", "commissionPercent", "maxRewardsPerUser", "wageringRuleNote", "updatedAt"]
+    },
+    "Referral": {
+      "title": "Referral",
+      "description": "Tracks each referred user signup, verification, qualification, and INR reward payout.",
+      "type": "object",
+      "properties": {
+        "referrerId": { "type": "string" },
+        "referredId": { "type": "string" },
+        "referredNameMasked": { "type": "string" },
+        "referralCodeUsed": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "VERIFIED", "QUALIFIED", "REWARDED", "REJECTED", "REVOKED"] },
+        "qualifyingAmount": { "type": "number" },
+        "rewardAmountInr": { "type": "number" },
+        "walletBucket": { "type": "string", "enum": ["BONUS", "WINNING"] },
+        "tierLabel": { "type": "string" },
+        "fraudFlags": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "qualifiedAt": { "type": "string", "format": "date-time" },
+        "rewardedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["referrerId", "referredId", "referredNameMasked", "referralCodeUsed", "status", "qualifyingAmount", "rewardAmountInr", "walletBucket", "tierLabel", "fraudFlags", "createdAt"]
+    },
+    "ReferralReward": {
+      "title": "ReferralReward",
+      "description": "Audit record of credited or revoked real INR referral reward.",
+      "type": "object",
+      "properties": {
+        "referralId": { "type": "string" },
+        "referrerId": { "type": "string" },
+        "referredId": { "type": "string" },
+        "amountInr": { "type": "number" },
+        "walletBucket": { "type": "string", "enum": ["BONUS", "WINNING"] },
+        "tier": { "type": "string" },
+        "status": { "type": "string", "enum": ["CREDITED", "REVOKED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["referralId", "referrerId", "referredId", "amountInr", "walletBucket", "tier", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/app_config/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Platform payment settings and mini-game toggles."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Announcements published by Admin."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles, wallet balances, and KYC status."
+    },
+    "/referral_codes/{code}": {
+      "schema": { "type": "object" },
+      "description": "Zero-PII unique referral code lookup index."
+    },
+    "/phone_index/{phone}": {
+      "schema": { "type": "object" },
+      "description": "Zero-PII unique 10-digit Indian mobile index."
+    },
+    "/referralSettings/{configId}": {
+      "schema": { "$ref": "#/entities/ReferralSettings" },
+      "description": "Admin-managed referral tiers, INR payouts, and caps."
+    },
+    "/referrals/{referralId}": {
+      "schema": { "$ref": "#/entities/Referral" },
+      "description": "Referral invite tracking keyed by referred user UID."
+    },
+    "/referralRewards/{rewardId}": {
+      "schema": { "$ref": "#/entities/ReferralReward" },
+      "description": "Referral INR payout and reversal history."
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": { "$ref": "#/entities/Tournament" },
+      "description": "Free Fire custom room tournaments."
+    },
+    "/tournament_registrations/{regId}": {
+      "schema": { "$ref": "#/entities/TournamentRegistration" },
+      "description": "Tournament registrations keyed by tournamentId_userId."
+    },
+    "/deposits/{depositId}": {
+      "schema": { "$ref": "#/entities/DepositRequest" },
+      "description": "Manual UPI UTR deposit requests."
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/WithdrawalRequest" },
+      "description": "Manual Bank/UPI withdrawal requests."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Wallet ledger passbook."
+    },
+    "/game_rounds/{roundId}": {
+      "schema": { "$ref": "#/entities/GameRound" },
+      "description": "Mini-game rounds."
+    },
+    "/game_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/GameEntry" },
+      "description": "Mini-game entries."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Support and dispute tickets."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Admin financial and KYC audit logs."
+    }
+  }
+}
