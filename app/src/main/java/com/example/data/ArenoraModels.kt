@@ -22,6 +22,7 @@ data class AppConfig(
     val minWithdraw: Double = 200.0,
     val maxWithdraw: Double = 50000.0,
     val bigSmallEnabled: Boolean = true,
+    val colorPredictionEnabled: Boolean = true,
     val numberDrawEnabled: Boolean = true,
     val dailyBetLimit: Double = 10000.0,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -33,9 +34,38 @@ data class Announcement(
     @DocumentId val id: String = "",
     val title: String = "",
     val message: String = "",
+    val imageBase64: String = "",
+    val bannerType: String = "OFFER",
     val active: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class PromoCode(
+    @DocumentId val id: String = "",
+    val code: String = "",
+    val description: String = "",
+    val bonusType: String = "PERCENT", // PERCENT | FLAT
+    val bonusValue: Double = 10.0,
+    val minDeposit: Double = 100.0,
+    val maxBonus: Double = 500.0,
+    val maxUses: Long = 100L,
+    val usedCount: Long = 0L,
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    fun computeBonusForDeposit(depositAmount: Double): Double {
+        if (!active || usedCount >= maxUses || depositAmount < minDeposit) return 0.0
+        val raw = if (bonusType.equals("FLAT", ignoreCase = true)) {
+            bonusValue
+        } else {
+            depositAmount * (bonusValue / 100.0)
+        }
+        val capped = if (maxBonus > 0.0) minOf(raw, maxBonus) else raw
+        return kotlin.math.floor(capped).coerceAtLeast(0.0)
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -74,6 +104,7 @@ data class Tournament(
     val title: String = "",
     val mode: String = "SOLO",
     val mapName: String = "Bermuda",
+    val bannerImageBase64: String = "",
     val entryFee: Double = 0.0,
     val prizePool: Double = 0.0,
     val perKillReward: Double = 0.0,
@@ -117,6 +148,8 @@ data class DepositRequest(
     val utrNumber: String = "",
     val upiIdUsed: String = "",
     val screenshotBase64: String = "",
+    val promoCode: String = "",
+    val promoBonusAmount: Double = 0.0,
     val status: String = "PENDING",
     val adminRemark: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -170,7 +203,7 @@ data class GameRound(
     val title: String = "",
     val periodCode: String = "",
     val status: String = "OPEN",
-    val settlementMode: String = "MANUAL",
+    val settlementMode: String = "AUTO",
     val payoutMultiplier: Double = 1.95,
     val singleNumberMultiplier: Double = 9.0,
     val winningOutcome: String = "",
@@ -230,9 +263,9 @@ data class AuditLog(
 data class ReferralSettings(
     @DocumentId val id: String = "",
     val enabled: Boolean = true,
-    val qualifyingAction: String = "FIRST_APPROVED_DEPOSIT", // FIRST_APPROVED_DEPOSIT | FIRST_PAID_TOURNAMENT
+    val qualifyingAction: String = "FIRST_APPROVED_DEPOSIT",
     val minQualifyingAmount: Double = 50.0,
-    val rewardWalletBucket: String = "BONUS", // BONUS | WINNING
+    val rewardWalletBucket: String = "BONUS",
     val tier1Max: Long = 5L,
     val tier1RewardInr: Double = 50.0,
     val tier2Max: Long = 15L,
@@ -261,7 +294,7 @@ data class Referral(
     val referredId: String = "",
     val referredNameMasked: String = "",
     val referralCodeUsed: String = "",
-    val status: String = "PENDING", // PENDING | VERIFIED | QUALIFIED | REWARDED | REJECTED | REVOKED
+    val status: String = "PENDING",
     val qualifyingAmount: Double = 0.0,
     val rewardAmountInr: Double = 0.0,
     val walletBucket: String = "BONUS",
@@ -283,7 +316,7 @@ data class ReferralReward(
     val amountInr: Double = 0.0,
     val walletBucket: String = "BONUS",
     val tier: String = "Tier 1",
-    val status: String = "CREDITED", // CREDITED | REVOKED
+    val status: String = "CREDITED",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -307,47 +340,47 @@ object ArenoraCompliance {
     val faqs = listOf(
         FaqItem(
             id = "faq_deposit",
-            category = "Manual UPI Deposits",
-            question = "How do manual UPI QR / UTR deposits work?",
-            answer = "Copy the Admin UPI ID or scan the UPI QR code shown on the Add Cash screen, complete the transfer in your UPI app, then submit the exact amount and 12-digit UTR reference (plus optional receipt image). Once the Admin verifies the UTR, your Deposit Balance is credited."
+            category = "UPI, Crypto & Promo Codes",
+            question = "How do manual UPI QR / Crypto deposits and Promo Codes work?",
+            answer = "Copy the Admin UPI ID / scan QR or pay to the active USDT wallet, enter a valid Promo Code if available, and submit your 12-digit UTR or TxHash. Once Admin approves, your Deposit Cash plus any Promo Bonus is credited instantly."
         ),
         FaqItem(
             id = "faq_withdraw",
             category = "Withdrawals & 30% TDS",
-            question = "What are the requirements for withdrawals and TDS deductions?",
-            answer = "KYC verification (PAN + Govt ID approval) is mandatory before requesting a withdrawal from your Winning Balance. In compliance with Indian Income Tax Section 194BA, 30% TDS is calculated on net winnings before manual Bank/UPI payout."
+            question = "How do Winning Balance withdrawals and TDS work?",
+            answer = "You can withdraw directly from your Winning Balance to UPI, Bank Account, or Crypto Wallet without separate document upload. Under Indian Income Tax Section 194BA, 30% TDS applies on net winnings before manual payout."
         ),
         FaqItem(
-            id = "faq_referral",
-            category = "Real INR Referrals",
-            question = "How do Real INR (₹) referral rewards work?",
-            answer = "Share your unique invite code or link. When your friend signs up with a verified email and completes the qualifying deposit or paid tournament entry configured by Admin, your tiered INR reward is credited atomically to your Bonus or Winning Balance."
+            id = "faq_games",
+            category = "3-Min Auto Games",
+            question = "How do Big/Small 3-Min and Color Prediction 3-Min settle?",
+            answer = "Both lobbies run 3-minute rounds and lock entries during the final 30 seconds. At 00:00, results settle automatically via Least-Payout (or Admin manual override if selected prior to cutoff)."
         ),
         FaqItem(
             id = "faq_room",
             category = "Free Fire Custom Rooms",
             question = "When are Room ID and Password visible?",
-            answer = "Only players who have joined the tournament with their Free Fire IGN and numeric UID can view the Room ID and Password once the Admin releases them shortly before match start."
+            answer = "Only players who have joined the tournament with their Free Fire IGN and numeric UID can view the Room ID and Password once released before match start."
         ),
         FaqItem(
             id = "faq_fairplay",
             category = "Fair-Play & Anti-Cheat",
-            question = "What happens if teaming, hacking, or emulator bypass is detected?",
-            answer = "Any player using unauthorized scripts, teaming in Solo/Duo, or submitting forged UTR/KYC documents is permanently banned and forfeits contest winnings."
+            question = "What happens if teaming, hacking, or forged UTR is detected?",
+            answer = "Any player using scripts, teaming in Solo/Duo, or submitting duplicate/fake UTR or TxHash entries is permanently blocked and forfeits contest winnings."
         )
     )
 
     const val TERMS_AND_PRIVACY_TEXT = """1. Eligibility & Restricted Jurisdictions (18+)
-You must be 18 years or older to participate on Arenora. Users residing in restricted Indian states (Andhra Pradesh, Assam, Nagaland, Odisha, Sikkim, and Telangana) or any jurisdiction prohibiting paid skill/esports contests are strictly barred from depositing or joining paid matches.
+You must be 18 years or older to participate on Arenora Bet. Users residing in restricted Indian states (Andhra Pradesh, Assam, Nagaland, Odisha, Sikkim, and Telangana) or any jurisdiction prohibiting paid contests are barred from depositing or joining paid matches.
 
 2. Manual UPI & Crypto Deposits (UTR / TxHash Verification)
-All deposits are processed manually via the active Admin UPI ID / QR or approved Crypto Wallet published in the Wallet screen. Submitting duplicate, tampered, or invalid UTR / TxHash references may result in permanent account suspension.
+All deposits are verified manually via the active Admin UPI ID / QR or Crypto Wallet published in the Wallet screen. Submitting duplicate or tampered UTR / TxHash references results in account suspension. Promo bonus amounts follow Bonus Cash wagering limits.
 
-3. Withdrawals (UPI / Bank / Crypto), KYC & Section 194BA TDS
-Only verified Winning Balance is eligible for withdrawal to your Bank Account, UPI ID, or Crypto Wallet after Admin KYC verification (PAN + Govt ID). Net winnings are subject to 30% TDS under Section 194BA of the Income Tax Act.
+3. Withdrawals (UPI / Bank / Crypto) & Section 194BA TDS
+Verified Winning Balance is eligible for withdrawal to your saved UPI ID, Bank Account, or Crypto Wallet. Net winnings are subject to 30% TDS under Section 194BA of the Income Tax Act.
 
 4. Fair Play & Responsible Gaming
-Play responsibly. Financial risk involved. Do not share room credentials outside your registered lobby. Admin audit logs record every wallet adjustment, payout approval, and match settlement."""
+Play responsibly. Financial risk involved. Never share custom room credentials outside your lobby. Audit logs record all financial credits, bonus grants, and round settlements."""
 }
 
 data class OutcomeLiability(
@@ -385,43 +418,57 @@ object LeastPayoutEngine {
             ticketsBySel[key] = (ticketsBySel[key] ?: 0) + 1
         }
 
-        val candidates: List<String> = if (gameType == "BIG_SMALL") {
+        val isDigitGame = gameType == "BIG_SMALL" || gameType == "COLOR_PREDICTION"
+        val candidates: List<String> = if (isDigitGame) {
             (0..9).map { it.toString() }
         } else {
             (0..99).map { it.toString().padStart(2, '0') }
         }
 
         val liabilities = candidates.map { outcome ->
-            if (gameType == "BIG_SMALL") {
-                val digit = outcome.toInt()
-                val sizeKey = if (digit >= 5) "BIG" else "SMALL"
-                val parityColorKey = if (digit % 2 == 1) "JADE" else "CYAN"
-                val isViolet = (digit == 0 || digit == 5)
-                val matching = openEntries.filter { e ->
-                    val sel = e.selection.trim().uppercase()
-                    sel == outcome ||
-                        sel == sizeKey ||
-                        sel == parityColorKey ||
-                        (isViolet && sel == "VIOLET")
+            when (gameType) {
+                "BIG_SMALL" -> {
+                    val digit = outcome.toInt()
+                    val sizeKey = if (digit >= 5) "BIG" else "SMALL"
+                    val matching = openEntries.filter { e ->
+                        val sel = e.selection.trim().uppercase()
+                        sel == outcome || sel == sizeKey
+                    }
+                    OutcomeLiability(
+                        outcome = outcome,
+                        directStake = stakeBySel[outcome] ?: 0.0,
+                        totalPayoutLiability = matching.sumOf { it.potentialPayout },
+                        ticketCount = matching.size
+                    )
                 }
-                val direct = stakeBySel[outcome] ?: 0.0
-                val totalPay = matching.sumOf { it.potentialPayout }
-                OutcomeLiability(
-                    outcome = outcome,
-                    directStake = direct,
-                    totalPayoutLiability = totalPay,
-                    ticketCount = matching.size
-                )
-            } else {
-                val matching = openEntries.filter { e ->
-                    normalizeSelection("NUMBER_DRAW", e.selection) == outcome
+
+                "COLOR_PREDICTION" -> {
+                    val digit = outcome.toInt()
+                    val primaryColor = if (digit % 2 == 1) "GREEN" else "RED"
+                    val isViolet = (digit == 0 || digit == 5)
+                    val matching = openEntries.filter { e ->
+                        val sel = e.selection.trim().uppercase()
+                        sel == outcome || sel == primaryColor || (isViolet && sel == "VIOLET")
+                    }
+                    OutcomeLiability(
+                        outcome = outcome,
+                        directStake = stakeBySel[outcome] ?: 0.0,
+                        totalPayoutLiability = matching.sumOf { it.potentialPayout },
+                        ticketCount = matching.size
+                    )
                 }
-                OutcomeLiability(
-                    outcome = outcome,
-                    directStake = stakeBySel[outcome] ?: 0.0,
-                    totalPayoutLiability = matching.sumOf { it.potentialPayout },
-                    ticketCount = matching.size
-                )
+
+                else -> {
+                    val matching = openEntries.filter { e ->
+                        normalizeSelection("NUMBER_DRAW", e.selection) == outcome
+                    }
+                    OutcomeLiability(
+                        outcome = outcome,
+                        directStake = stakeBySel[outcome] ?: 0.0,
+                        totalPayoutLiability = matching.sumOf { it.potentialPayout },
+                        ticketCount = matching.size
+                    )
+                }
             }
         }
 
@@ -443,7 +490,7 @@ object LeastPayoutEngine {
 
     private fun normalizeSelection(gameType: String, raw: String): String {
         val clean = raw.trim().uppercase()
-        return if (gameType == "BIG_SMALL") {
+        return if (gameType == "BIG_SMALL" || gameType == "COLOR_PREDICTION") {
             clean
         } else {
             val digits = clean.filter { it.isDigit() }

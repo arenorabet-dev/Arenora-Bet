@@ -8,6 +8,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -167,6 +168,11 @@ class ArenoraFirestoreRepository(
             .snapshots()
             .map { it.toObjects(AuditLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
 
+    fun observePromoCodes(): Flow<List<PromoCode>> =
+        db.collection("promo_codes")
+            .snapshots()
+            .map { it.toObjects(PromoCode::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+
     fun observeReferralSettings(): Flow<ReferralSettings?> =
         db.collection("referralSettings").document("config")
             .snapshots()
@@ -224,27 +230,23 @@ class ArenoraFirestoreRepository(
         }
     }
 
-    suspend fun syncEmailVerifiedReferral(): Result<Unit> {
-        val currentUser = auth.currentUser ?: return Result.success(Unit)
-        if (!currentUser.isEmailVerified) return Result.success(Unit)
-        val uid = currentUser.uid
-        val path = "referrals/$uid"
+    suspend fun validatePromoCode(rawCode: String, depositAmount: Double): Result<PromoCode> {
+        val clean = rawCode.trim().uppercase()
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Enter a promo code."))
         return try {
-            val refDoc = db.collection("referrals").document(uid)
-            val snap = refDoc.get().await()
-            if (snap.exists() && snap.getString("status") == "PENDING") {
-                refDoc.update(
-                    mapOf(
-                        "status" to "VERIFIED",
-                        "verifiedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            val snap = db.collection("promo_codes").document(clean).get().await()
+            if (!snap.exists()) return Result.failure(IllegalArgumentException("Promo code not found."))
+            val promo = snap.toObject(PromoCode::class.java)
+                ?: return Result.failure(IllegalArgumentException("Invalid promo code."))
+            if (!promo.active) return Result.failure(IllegalArgumentException("This promo code is currently inactive."))
+            if (promo.usedCount >= promo.maxUses) return Result.failure(IllegalArgumentException("Promo code usage limit reached."))
+            if (depositAmount < promo.minDeposit) {
+                return Result.failure(IllegalArgumentException("Minimum deposit ₹${promo.minDeposit.toInt()} required for $clean."))
             }
-            Result.success(Unit)
+            Result.success(promo)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -350,23 +352,20 @@ class ArenoraFirestoreRepository(
                 tx.set(userRef, payload)
 
                 if (!referrerId.isNullOrBlank() && referrerId != validUid) {
-                    val initialStatus = if (currentUser?.isEmailVerified == true) "VERIFIED" else "PENDING"
                     val referralPayload = mutableMapOf<String, Any>(
                         "referrerId" to referrerId,
                         "referredId" to validUid,
                         "referredNameMasked" to DisposableEmailDomains.maskUserName(cleanName),
                         "referralCodeUsed" to cleanRefInput,
-                        "status" to initialStatus,
+                        "status" to "VERIFIED",
                         "qualifyingAmount" to 0.0,
                         "rewardAmountInr" to 0.0,
                         "walletBucket" to "BONUS",
                         "tierLabel" to "",
                         "fraudFlags" to "",
-                        "createdAt" to FieldValue.serverTimestamp()
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "verifiedAt" to FieldValue.serverTimestamp()
                     )
-                    if (initialStatus == "VERIFIED") {
-                        referralPayload["verifiedAt"] = FieldValue.serverTimestamp()
-                    }
                     tx.set(referralDocRef, referralPayload)
                 }
             }.await()
@@ -413,40 +412,6 @@ class ArenoraFirestoreRepository(
         }
     }
 
-    suspend fun submitKyc(
-        panNumber: String,
-        govIdNumber: String,
-        docSummary: String,
-        imageBase64: String
-    ): Result<Unit> {
-        val uid = auth.currentUser?.uid
-        val path = "users/${uid ?: "unauthenticated"}"
-        return try {
-            val validUid = requireUserId()
-            val cleanPan = panNumber.trim().uppercase()
-            val cleanGov = govIdNumber.trim()
-            require(cleanPan.length in 8..15) { "Enter a valid PAN Card number." }
-            require(cleanGov.length in 6..25) { "Enter a valid Aadhaar / Govt ID number." }
-            require(imageBase64.length <= 290_000) { "Compressed ID image is too large." }
-
-            db.collection("users").document(validUid).update(
-                mapOf(
-                    "kycStatus" to "PENDING",
-                    "kycPanNumber" to cleanPan,
-                    "kycGovIdNumber" to cleanGov,
-                    "kycDocSummary" to docSummary.trim().take(200),
-                    "kycImageBase64" to imageBase64,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
-    }
 
     // --- Atomic Wallet & Tournament / Mini-Game Actions ---
 
@@ -574,18 +539,19 @@ class ArenoraFirestoreRepository(
 
     suspend fun ensureLiveGameRounds(
         bigSmallEnabled: Boolean = true,
+        colorPredictionEnabled: Boolean = true,
         numberDrawEnabled: Boolean = true
     ): Result<Unit> {
         return try {
             val uid = auth.currentUser?.uid ?: return Result.success(Unit)
-            if (uid.isBlank() || auth.currentUser?.isEmailVerified != true) return Result.success(Unit)
+            if (uid.isBlank()) return Result.success(Unit)
 
             val ist = TimeZone.getTimeZone("Asia/Kolkata")
             val nowMs = System.currentTimeMillis()
             val dayFmt = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = ist }
             val shortDayFmt = SimpleDateFormat("ddMMM", Locale.US).apply { timeZone = ist }
 
-            if (bigSmallEnabled) {
+            if (bigSmallEnabled || colorPredictionEnabled) {
                 val cal = Calendar.getInstance(ist).apply {
                     timeInMillis = nowMs
                     set(Calendar.HOUR_OF_DAY, 0)
@@ -596,31 +562,49 @@ class ArenoraFirestoreRepository(
                 val midnightMs = cal.timeInMillis
                 val elapsedTodayMs = (nowMs - midnightMs).coerceAtLeast(0L)
                 val dayKey = dayFmt.format(Date(nowMs))
+                val periodMs = 180_000L
+                val slotIndex = (elapsedTodayMs / periodMs) + 1L
+                val slotEndMs = midnightMs + (slotIndex * periodMs)
+                val paddedSlot = slotIndex.toString().padStart(4, '0')
 
-                data class BsVariant(val periodMs: Long, val idPrefix: String, val market: String, val title: String, val codeTag: String)
-                val variants = listOf(
-                    BsVariant(60_000L, "BS_1M", "BS_1M", "Arena Big/Small 1Min", "01"),
-                    BsVariant(180_000L, "BS", "BS_3M", "Arena Big/Small 3Min", "03"),
-                    BsVariant(300_000L, "BS_5M", "BS_5M", "Arena Big/Small 5Min", "05"),
-                    BsVariant(600_000L, "BS_10M", "BS_10M", "Arena Big/Small 10Min", "10")
-                )
-
-                variants.forEach { v ->
-                    val slotIndex = (elapsedTodayMs / v.periodMs) + 1L
-                    val slotEndMs = midnightMs + (slotIndex * v.periodMs)
-                    val docId = "${v.idPrefix}_${dayKey}_${slotIndex}"
-                    val periodCode = "${dayKey}${v.codeTag}${slotIndex.toString().padStart(4, '0')}"
-                    val ref = db.collection("game_rounds").document(docId)
-                    if (!ref.get().await().exists()) {
-                        ref.set(
+                if (bigSmallEnabled) {
+                    val bsDocId = "BS_${dayKey}_${slotIndex}"
+                    val bsRef = db.collection("game_rounds").document(bsDocId)
+                    if (!bsRef.get().await().exists()) {
+                        bsRef.set(
                             mapOf(
                                 "gameType" to "BIG_SMALL",
-                                "market" to v.market,
-                                "title" to v.title,
-                                "periodCode" to periodCode,
+                                "market" to "BS_3M",
+                                "title" to "Big / Small 3-Min",
+                                "periodCode" to "${dayKey}03${paddedSlot}",
                                 "status" to "OPEN",
-                                "settlementMode" to "MANUAL",
+                                "settlementMode" to "AUTO",
                                 "payoutMultiplier" to 1.95,
+                                "singleNumberMultiplier" to 9.0,
+                                "winningOutcome" to "",
+                                "minStake" to 10.0,
+                                "maxStake" to 10000.0,
+                                "endsAtMillis" to slotEndMs,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+
+                if (colorPredictionEnabled) {
+                    val cpDocId = "CP_${dayKey}_${slotIndex}"
+                    val cpRef = db.collection("game_rounds").document(cpDocId)
+                    if (!cpRef.get().await().exists()) {
+                        cpRef.set(
+                            mapOf(
+                                "gameType" to "COLOR_PREDICTION",
+                                "market" to "CP_3M",
+                                "title" to "Color Prediction 3-Min",
+                                "periodCode" to "${dayKey}04${paddedSlot}",
+                                "status" to "OPEN",
+                                "settlementMode" to "AUTO",
+                                "payoutMultiplier" to 2.0,
                                 "singleNumberMultiplier" to 9.0,
                                 "winningOutcome" to "",
                                 "minStake" to 10.0,
@@ -656,7 +640,7 @@ class ArenoraFirestoreRepository(
                             "title" to "Gali Super Jodi",
                             "periodCode" to "GALI-$galiShort",
                             "status" to "OPEN",
-                            "settlementMode" to "MANUAL",
+                            "settlementMode" to "AUTO",
                             "payoutMultiplier" to 90.0,
                             "singleNumberMultiplier" to 9.0,
                             "winningOutcome" to "",
@@ -690,7 +674,7 @@ class ArenoraFirestoreRepository(
                             "title" to "Disawar Royal Jodi",
                             "periodCode" to "DSWR-$disawarShort",
                             "status" to "OPEN",
-                            "settlementMode" to "MANUAL",
+                            "settlementMode" to "AUTO",
                             "payoutMultiplier" to 90.0,
                             "singleNumberMultiplier" to 9.0,
                             "winningOutcome" to "",
@@ -703,6 +687,22 @@ class ArenoraFirestoreRepository(
                     ).await()
                 }
             }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun triggerSettleExpiredGameRounds(): Result<Unit> {
+        return try {
+            val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+            if (uid.isBlank()) return Result.success(Unit)
+            FirebaseFunctions.getInstance()
+                .getHttpsCallable("settleExpiredGameRounds")
+                .call()
+                .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -737,10 +737,12 @@ class ArenoraFirestoreRepository(
                 val endsAtMillis = roundSnap.getLong("endsAtMillis") ?: 0L
                 val remainingMillis = endsAtMillis - System.currentTimeMillis()
                 if (endsAtMillis > 0L && remainingMillis <= 0L) {
-                    throw IllegalStateException("This round timer closed. Select the active live round.")
+                    throw IllegalStateException("This round timer closed. Waiting for next 3-Min round.")
                 }
-                if (gameType == "BIG_SMALL" && endsAtMillis > 0L && remainingMillis <= 30_000L) {
-                    throw IllegalStateException("Betting is locked in the final 30 seconds of a Big/Small round.")
+                if ((gameType == "BIG_SMALL" || gameType == "COLOR_PREDICTION") &&
+                    endsAtMillis > 0L && remainingMillis <= 30_000L
+                ) {
+                    throw IllegalStateException("Betting is locked in the final 30 seconds.")
                 }
 
                 val minStake = roundSnap.getDouble("minStake") ?: 10.0
@@ -750,16 +752,28 @@ class ArenoraFirestoreRepository(
                 }
 
                 val market = (roundSnap.getString("market") ?: "").ifBlank {
-                    if (gameType == "BIG_SMALL") "BIG_SMALL" else "GALI"
+                    when (gameType) {
+                        "BIG_SMALL" -> "BS_3M"
+                        "COLOR_PREDICTION" -> "CP_3M"
+                        else -> "GALI"
+                    }
                 }
-                val baseMultiplier = roundSnap.getDouble("payoutMultiplier") ?: 1.95
+                val baseMultiplier = roundSnap.getDouble("payoutMultiplier")
+                    ?: if (gameType == "COLOR_PREDICTION") 2.0 else 1.95
                 val singleDigitMultiplier = roundSnap.getDouble("singleNumberMultiplier") ?: 9.0
 
                 val normalizedSelection = when (gameType) {
                     "BIG_SMALL" -> {
-                        val validBs = setOf("BIG", "SMALL", "JADE", "VIOLET", "CYAN")
+                        val validBs = setOf("BIG", "SMALL")
                         require(cleanRaw in validBs || (cleanRaw.length == 1 && cleanRaw[0].isDigit())) {
-                            "Choose BIG, SMALL, JADE, VIOLET, CYAN, or a single number (0–9)."
+                            "Choose BIG, SMALL, or a single number (0–9)."
+                        }
+                        cleanRaw
+                    }
+                    "COLOR_PREDICTION" -> {
+                        val validColors = setOf("GREEN", "RED", "VIOLET")
+                        require(cleanRaw in validColors || (cleanRaw.length == 1 && cleanRaw[0].isDigit())) {
+                            "Choose GREEN, RED, VIOLET, or a single number (0–9)."
                         }
                         cleanRaw
                     }
@@ -770,15 +784,22 @@ class ArenoraFirestoreRepository(
                     }
                 }
 
-                val effectiveMultiplier = if (gameType == "BIG_SMALL") {
-                    when {
-                        normalizedSelection.length == 1 && normalizedSelection[0].isDigit() -> singleDigitMultiplier
-                        normalizedSelection == "VIOLET" -> 4.5
-                        normalizedSelection == "JADE" || normalizedSelection == "CYAN" -> 2.0
-                        else -> baseMultiplier
+                val effectiveMultiplier = when (gameType) {
+                    "BIG_SMALL" -> {
+                        if (normalizedSelection.length == 1 && normalizedSelection[0].isDigit()) {
+                            singleDigitMultiplier
+                        } else {
+                            baseMultiplier
+                        }
                     }
-                } else {
-                    baseMultiplier
+                    "COLOR_PREDICTION" -> {
+                        when {
+                            normalizedSelection.length == 1 && normalizedSelection[0].isDigit() -> singleDigitMultiplier
+                            normalizedSelection == "VIOLET" -> 4.5
+                            else -> baseMultiplier
+                        }
+                    }
+                    else -> baseMultiplier
                 }
                 val periodCode = roundSnap.getString("periodCode") ?: roundId
 
@@ -878,7 +899,8 @@ class ArenoraFirestoreRepository(
         maxDep: Double,
         paymentMethod: String = "UPI",
         cryptoNetwork: String = "",
-        cryptoAmount: String = ""
+        cryptoAmount: String = "",
+        promoCode: String = ""
     ): Result<Unit> {
         val path = "deposits"
         return try {
@@ -901,6 +923,13 @@ class ArenoraFirestoreRepository(
             }
             require(screenshotBase64.length <= 290_000) { "Screenshot size too large." }
 
+            val cleanPromo = promoCode.trim().uppercase()
+            var computedPromoBonus = 0.0
+            if (cleanPromo.isNotEmpty()) {
+                val promo = validatePromoCode(cleanPromo, amount).getOrThrow()
+                computedPromoBonus = promo.computeBonusForDeposit(amount)
+            }
+
             val docRef = db.collection("deposits").document()
             val payload = mutableMapOf<String, Any>(
                 "userId" to validUid,
@@ -911,6 +940,8 @@ class ArenoraFirestoreRepository(
                 "cryptoAmount" to cryptoAmount.trim().take(40),
                 "utrNumber" to cleanUtr,
                 "upiIdUsed" to upiIdUsed.trim().take(140),
+                "promoCode" to cleanPromo.take(32),
+                "promoBonusAmount" to computedPromoBonus,
                 "status" to "PENDING",
                 "adminRemark" to "",
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -970,8 +1001,6 @@ class ArenoraFirestoreRepository(
             db.runTransaction { tx ->
                 val userSnap = tx.get(userRef)
                 if (!userSnap.exists()) throw IllegalStateException("Profile not found.")
-                val kyc = userSnap.getString("kycStatus") ?: "UNVERIFIED"
-                if (kyc != "VERIFIED") throw IllegalStateException("KYC verification must be approved before withdrawing.")
 
                 val winBal = userSnap.getDouble("winningBalance") ?: 0.0
                 if (winBal + 0.001 < grossAmount) {
@@ -1097,6 +1126,7 @@ class ArenoraFirestoreRepository(
         minWd: Double,
         maxWd: Double,
         bigSmallEnabled: Boolean,
+        colorPredictionEnabled: Boolean = true,
         numberDrawEnabled: Boolean,
         dailyBetLimit: Double,
         cryptoEnabled: Boolean = false,
@@ -1124,6 +1154,7 @@ class ArenoraFirestoreRepository(
                 "minWithdraw" to minWd.coerceAtLeast(100.0),
                 "maxWithdraw" to maxWd.coerceAtLeast(minWd),
                 "bigSmallEnabled" to bigSmallEnabled,
+                "colorPredictionEnabled" to colorPredictionEnabled,
                 "numberDrawEnabled" to numberDrawEnabled,
                 "dailyBetLimit" to dailyBetLimit.coerceAtLeast(10.0),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -1190,10 +1221,16 @@ class ArenoraFirestoreRepository(
                 val targetAmount = depSnap.getDouble("amount") ?: 0.0
                 val utr = depSnap.getString("utrNumber") ?: ""
                 val payMethod = depSnap.getString("paymentMethod") ?: "UPI"
+                val appliedPromoCode = (depSnap.getString("promoCode") ?: "").trim().uppercase()
 
                 val userRef = db.collection("users").document(targetUserId)
                 val userSnap = tx.get(userRef)
                 if (!userSnap.exists()) throw IllegalStateException("User not found.")
+
+                val promoRef = if (approve && appliedPromoCode.isNotEmpty()) {
+                    db.collection("promo_codes").document(appliedPromoCode)
+                } else null
+                val promoSnap = promoRef?.let { tx.get(it) }
 
                 val txReferralSnap = if (approve && targetUserId.isNotBlank()) tx.get(referralRef) else null
                 val txReferrerRef = if (approve && referrerId.isNotBlank() && referrerId != targetUserId) {
@@ -1214,6 +1251,21 @@ class ArenoraFirestoreRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+
+                var promoBonusToCredit = 0.0
+                if (approve && promoRef != null && promoSnap != null && promoSnap.exists()) {
+                    val promoObj = promoSnap.toObject(PromoCode::class.java)
+                    if (promoObj != null) {
+                        val calcBonus = promoObj.computeBonusForDeposit(targetAmount)
+                        if (calcBonus > 0.0) {
+                            promoBonusToCredit = calcBonus
+                            tx.update(
+                                promoRef,
+                                mapOf("usedCount" to (promoObj.usedCount + 1L))
+                            )
+                        }
+                    }
+                }
 
                 var shouldRewardReferral = false
                 var tierLabel = ""
@@ -1240,10 +1292,14 @@ class ArenoraFirestoreRepository(
 
                 if (approve) {
                     val curDep = userSnap.getDouble("depositBalance") ?: 0.0
+                    val curBonus = userSnap.getDouble("bonusBalance") ?: 0.0
                     val userUpdates = mutableMapOf<String, Any>(
                         "depositBalance" to (curDep + targetAmount),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
+                    if (promoBonusToCredit > 0.0) {
+                        userUpdates["bonusBalance"] = curBonus + promoBonusToCredit
+                    }
                     if (shouldRewardReferral) {
                         userUpdates["referralRewarded"] = true
                     }
@@ -1263,6 +1319,23 @@ class ArenoraFirestoreRepository(
                             "createdAt" to FieldValue.serverTimestamp()
                         )
                     )
+                    if (promoBonusToCredit > 0.0) {
+                        tx.set(
+                            db.collection("transactions").document(),
+                            mapOf(
+                                "userId" to targetUserId,
+                                "type" to "PROMO_BONUS",
+                                "walletBucket" to "BONUS",
+                                "amount" to promoBonusToCredit,
+                                "tdsAmount" to 0.0,
+                                "netAmount" to promoBonusToCredit,
+                                "referenceId" to appliedPromoCode.take(32),
+                                "description" to "Promo $appliedPromoCode bonus on ₹${targetAmount.toInt()} deposit",
+                                "status" to "COMPLETED",
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
                 }
 
                 if (shouldRewardReferral && txReferrerRef != null && txReferrerSnap != null && txReferralSnap != null) {
@@ -1688,17 +1761,20 @@ class ArenoraFirestoreRepository(
         prizePool: Double,
         perKillReward: Double,
         maxSlots: Long,
-        startTimeLabel: String
+        startTimeLabel: String,
+        bannerImageBase64: String = ""
     ): Result<Unit> {
         val path = "tournaments"
         return try {
             requireUserId()
             require(title.trim().length >= 3) { "Enter a valid tournament title." }
+            require(bannerImageBase64.length <= 290_000) { "Tournament banner image is too large." }
             db.collection("tournaments").document().set(
                 mapOf(
                     "title" to title.trim(),
                     "mode" to mode,
                     "mapName" to mapName.trim().ifBlank { "Bermuda" },
+                    "bannerImageBase64" to bannerImageBase64,
                     "entryFee" to entryFee.coerceAtLeast(0.0),
                     "prizePool" to prizePool.coerceAtLeast(0.0),
                     "perKillReward" to perKillReward.coerceAtLeast(0.0),
@@ -1860,37 +1936,41 @@ class ArenoraFirestoreRepository(
             require(title.trim().length >= 2 && periodCode.trim().length >= 2) {
                 "Enter round title and period code."
             }
-            val resolvedMarket = market.trim().uppercase().ifBlank {
-                if (gameType == "BIG_SMALL") "BIG_SMALL" else "GALI"
+                val resolvedMarket = market.trim().uppercase().ifBlank {
+                    when (gameType) {
+                        "BIG_SMALL" -> "BS_3M"
+                        "COLOR_PREDICTION" -> "CP_3M"
+                        else -> "GALI"
+                    }
+                }
+                val payload = mutableMapOf<String, Any>(
+                    "gameType" to gameType,
+                    "market" to resolvedMarket,
+                    "title" to title.trim(),
+                    "periodCode" to periodCode.trim(),
+                    "status" to "OPEN",
+                    "settlementMode" to "AUTO",
+                    "payoutMultiplier" to multiplier.coerceAtLeast(1.1),
+                    "singleNumberMultiplier" to singleNumberMultiplier.coerceIn(1.0, 10.0),
+                    "winningOutcome" to "",
+                    "minStake" to minStake.coerceAtLeast(10.0),
+                    "maxStake" to maxStake.coerceAtLeast(minStake),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (endsAtMillis > 0L) {
+                    payload["endsAtMillis"] = endsAtMillis
+                }
+                db.collection("game_rounds").document().set(payload).await()
+                writeAuditLog("GAME_ROUND_CREATED", "SYSTEM", "Opened $resolvedMarket round $periodCode")
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.CREATE, path)
+                Result.failure(e)
             }
-            val payload = mutableMapOf<String, Any>(
-                "gameType" to gameType,
-                "market" to resolvedMarket,
-                "title" to title.trim(),
-                "periodCode" to periodCode.trim(),
-                "status" to "OPEN",
-                "settlementMode" to "MANUAL",
-                "payoutMultiplier" to multiplier.coerceAtLeast(1.1),
-                "singleNumberMultiplier" to singleNumberMultiplier.coerceIn(1.0, 10.0),
-                "winningOutcome" to "",
-                "minStake" to minStake.coerceAtLeast(10.0),
-                "maxStake" to maxStake.coerceAtLeast(minStake),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (endsAtMillis > 0L) {
-                payload["endsAtMillis"] = endsAtMillis
-            }
-            db.collection("game_rounds").document().set(payload).await()
-            writeAuditLog("GAME_ROUND_CREATED", "SYSTEM", "Opened $resolvedMarket round $periodCode")
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
-            Result.failure(e)
         }
-    }
 
     suspend fun adminUpdateGameRoundSettlementMode(roundId: String, mode: String): Result<Unit> {
         val path = "game_rounds/$roundId"
@@ -1966,44 +2046,65 @@ class ArenoraFirestoreRepository(
                 }
 
                 val gameType = roundSnap.getString("gameType") ?: "BIG_SMALL"
-                val cleanOutcome = if (gameType == "BIG_SMALL") {
-                    if (rawOutcome.length == 1 && rawOutcome[0].isDigit()) {
-                        rawOutcome
-                    } else if (rawOutcome == "BIG" || rawOutcome == "SMALL") {
-                        rawOutcome
-                    } else {
-                        throw IllegalArgumentException("For Big/Small, enter a digit (0–9), BIG, or SMALL.")
+                val cleanOutcome = when (gameType) {
+                    "BIG_SMALL" -> {
+                        if ((rawOutcome.length == 1 && rawOutcome[0].isDigit()) ||
+                            rawOutcome == "BIG" || rawOutcome == "SMALL"
+                        ) {
+                            rawOutcome
+                        } else {
+                            throw IllegalArgumentException("For Big/Small, enter a digit (0–9), BIG, or SMALL.")
+                        }
                     }
-                } else {
-                    val digits = rawOutcome.filter { it.isDigit() }
-                    require(digits.length in 1..2) { "For Gali/Disawar, enter a 2-digit number (00–99)." }
-                    digits.padStart(2, '0')
+                    "COLOR_PREDICTION" -> {
+                        if ((rawOutcome.length == 1 && rawOutcome[0].isDigit()) ||
+                            rawOutcome in listOf("GREEN", "RED", "VIOLET")
+                        ) {
+                            rawOutcome
+                        } else {
+                            throw IllegalArgumentException("For Color Prediction, enter 0–9, GREEN, RED, or VIOLET.")
+                        }
+                    }
+                    else -> {
+                        val digits = rawOutcome.filter { it.isDigit() }
+                        require(digits.length in 1..2) { "For Gali/Disawar, enter a 2-digit number (00–99)." }
+                        digits.padStart(2, '0')
+                    }
                 }
                 settledOutcomeLabel = cleanOutcome
 
-                val digitOutcome = if (gameType == "BIG_SMALL" && cleanOutcome.length == 1 && cleanOutcome[0].isDigit()) {
+                val digitOutcome = if ((gameType == "BIG_SMALL" || gameType == "COLOR_PREDICTION") &&
+                    cleanOutcome.length == 1 && cleanOutcome[0].isDigit()
+                ) {
                     cleanOutcome.toInt()
                 } else null
+
                 val bigOrSmallSize = when {
+                    gameType != "BIG_SMALL" -> ""
                     digitOutcome != null -> if (digitOutcome >= 5) "BIG" else "SMALL"
                     cleanOutcome == "BIG" || cleanOutcome == "SMALL" -> cleanOutcome
                     else -> ""
                 }
-                val colorParityKey = digitOutcome?.let { if (it % 2 == 1) "JADE" else "CYAN" } ?: ""
-                val isVioletDigit = digitOutcome == 0 || digitOutcome == 5
+
+                val colorMatches = when {
+                    gameType != "COLOR_PREDICTION" -> emptySet()
+                    digitOutcome != null -> buildSet {
+                        add(if (digitOutcome % 2 == 1) "GREEN" else "RED")
+                        if (digitOutcome == 0 || digitOutcome == 5) add("VIOLET")
+                    }
+                    cleanOutcome in listOf("GREEN", "RED", "VIOLET") -> setOf(cleanOutcome)
+                    else -> emptySet()
+                }
 
                 fun isWinningSelection(selection: String): Boolean {
                     val sel = selection.trim().uppercase()
-                    if (gameType == "BIG_SMALL") {
-                        return sel == cleanOutcome ||
-                            (bigOrSmallSize.isNotEmpty() && sel == bigOrSmallSize) ||
-                            (colorParityKey.isNotEmpty() && sel == colorParityKey) ||
-                            (isVioletDigit && sel == "VIOLET")
+                    return when (gameType) {
+                        "BIG_SMALL" -> sel == cleanOutcome || (bigOrSmallSize.isNotEmpty() && sel == bigOrSmallSize)
+                        "COLOR_PREDICTION" -> sel == cleanOutcome || sel in colorMatches
+                        else -> sel.padStart(2, '0') == cleanOutcome
                     }
-                    return sel.padStart(2, '0') == cleanOutcome
                 }
 
-                // Read all winner user docs first before any writes
                 val openEntries = entriesSnap.documents.filter { (it.getString("status") ?: "") == "OPEN" }
                 val winningEntries = openEntries.filter { isWinningSelection(it.getString("selection") ?: "") }
                 val losingEntries = openEntries.filter { !isWinningSelection(it.getString("selection") ?: "") }
@@ -2078,27 +2179,6 @@ class ArenoraFirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun adminReviewKyc(targetUserId: String, approve: Boolean): Result<Unit> {
-        val path = "users/$targetUserId"
-        return try {
-            requireUserId()
-            val nextStatus = if (approve) "VERIFIED" else "REJECTED"
-            db.collection("users").document(targetUserId).update(
-                mapOf(
-                    "kycStatus" to nextStatus,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            writeAuditLog(if (approve) "KYC_APPROVED" else "KYC_REJECTED", targetUserId, "Set KYC status to $nextStatus")
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -2190,6 +2270,258 @@ class ArenoraFirestoreRepository(
         }
     }
 
+    suspend fun adminGrantBonus(targetUserId: String, amount: Double, reason: String): Result<Unit> {
+        val path = "users/$targetUserId"
+        return try {
+            val adminUid = requireUserId()
+            val adminEmail = auth.currentUser?.email ?: "admin"
+            require(amount > 0.0) { "Bonus amount must be positive." }
+            val cleanReason = reason.trim().ifBlank { "Special Admin Bonus Cash" }
+
+            val userRef = db.collection("users").document(targetUserId)
+            db.runTransaction { tx ->
+                val snap = tx.get(userRef)
+                if (!snap.exists()) throw IllegalStateException("User not found.")
+                val curBonus = snap.getDouble("bonusBalance") ?: 0.0
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "bonusBalance" to (curBonus + amount),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    db.collection("transactions").document(),
+                    mapOf(
+                        "userId" to targetUserId,
+                        "type" to "ADMIN_BONUS",
+                        "walletBucket" to "BONUS",
+                        "amount" to amount,
+                        "tdsAmount" to 0.0,
+                        "netAmount" to amount,
+                        "referenceId" to "BON-${UUID.randomUUID().toString().take(6).uppercase()}",
+                        "description" to cleanReason.take(200),
+                        "status" to "COMPLETED",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    db.collection("audit_logs").document(),
+                    mapOf(
+                        "adminId" to adminUid,
+                        "adminEmail" to adminEmail,
+                        "action" to "ADMIN_BONUS_CREDITED",
+                        "targetUserId" to targetUserId,
+                        "details" to "Credited ₹${amount.toInt()} bonus | $cleanReason",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminSetUserBalances(
+        targetUserId: String,
+        depositBalance: Double,
+        winningBalance: Double,
+        bonusBalance: Double,
+        reason: String
+    ): Result<Unit> {
+        val path = "users/$targetUserId"
+        return try {
+            val adminUid = requireUserId()
+            val adminEmail = auth.currentUser?.email ?: "admin"
+            val dep = depositBalance.coerceAtLeast(0.0)
+            val win = winningBalance.coerceAtLeast(0.0)
+            val bon = bonusBalance.coerceAtLeast(0.0)
+            val cleanReason = reason.trim().ifBlank { "Admin updated wallet balances" }
+
+            val userRef = db.collection("users").document(targetUserId)
+            db.runTransaction { tx ->
+                val snap = tx.get(userRef)
+                if (!snap.exists()) throw IllegalStateException("User not found.")
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "depositBalance" to dep,
+                        "winningBalance" to win,
+                        "bonusBalance" to bon,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    db.collection("transactions").document(),
+                    mapOf(
+                        "userId" to targetUserId,
+                        "type" to "ADMIN_ADJUSTMENT",
+                        "walletBucket" to "DEPOSIT",
+                        "amount" to (dep + win + bon),
+                        "tdsAmount" to 0.0,
+                        "netAmount" to (dep + win + bon),
+                        "referenceId" to "BAL-${UUID.randomUUID().toString().take(6).uppercase()}",
+                        "description" to "$cleanReason (Dep ₹${dep.toInt()}, Win ₹${win.toInt()}, Bon ₹${bon.toInt()})",
+                        "status" to "COMPLETED",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    db.collection("audit_logs").document(),
+                    mapOf(
+                        "adminId" to adminUid,
+                        "adminEmail" to adminEmail,
+                        "action" to "USER_BALANCES_SET",
+                        "targetUserId" to targetUserId,
+                        "details" to "Set Dep=₹${dep.toInt()}, Win=₹${win.toInt()}, Bon=₹${bon.toInt()} | $cleanReason",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminChangeUserPassword(targetUserId: String, newPassword: String): Result<Unit> {
+        return try {
+            requireUserId()
+            require(newPassword.length >= 8) { "Password must be at least 8 characters." }
+            FirebaseFunctions.getInstance()
+                .getHttpsCallable("adminManageUser")
+                .call(
+                    mapOf(
+                        "action" to "UPDATE_PASSWORD",
+                        "targetUserId" to targetUserId,
+                        "newPassword" to newPassword
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteUser(targetUserId: String): Result<Unit> {
+        val path = "users/$targetUserId"
+        return try {
+            requireUserId()
+            val remoteRes = runCatching {
+                FirebaseFunctions.getInstance()
+                    .getHttpsCallable("adminManageUser")
+                    .call(
+                        mapOf(
+                            "action" to "DELETE_USER",
+                            "targetUserId" to targetUserId
+                        )
+                    )
+                    .await()
+            }
+            if (remoteRes.isFailure) {
+                val userRef = db.collection("users").document(targetUserId)
+                val snap = userRef.get().await()
+                val refCode = snap.getString("referralCode") ?: ""
+                userRef.delete().await()
+                if (refCode.isNotBlank()) {
+                    runCatching { db.collection("referral_codes").document(refCode).delete().await() }
+                }
+                writeAuditLog("USER_DELETED", targetUserId, "Deleted Firestore profile for $targetUserId")
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminCreatePromoCode(
+        code: String,
+        description: String,
+        bonusType: String,
+        bonusValue: Double,
+        minDeposit: Double,
+        maxBonus: Double,
+        maxUses: Long
+    ): Result<Unit> {
+        val cleanCode = code.trim().uppercase()
+        val path = "promo_codes/$cleanCode"
+        return try {
+            requireUserId()
+            require(cleanCode.matches(Regex("^[A-Z0-9_-]{3,32}$"))) {
+                "Promo code must be 3–32 letters/numbers."
+            }
+            require(bonusValue > 0.0) { "Bonus value must be positive." }
+            val cleanType = if (bonusType.uppercase() == "FLAT") "FLAT" else "PERCENT"
+
+            db.collection("promo_codes").document(cleanCode).set(
+                mapOf(
+                    "code" to cleanCode,
+                    "description" to description.trim().take(200),
+                    "bonusType" to cleanType,
+                    "bonusValue" to bonusValue,
+                    "minDeposit" to minDeposit.coerceAtLeast(10.0),
+                    "maxBonus" to maxBonus.coerceAtLeast(0.0),
+                    "maxUses" to maxUses.coerceAtLeast(1L),
+                    "usedCount" to 0L,
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLog("PROMO_CREATED", "SYSTEM", "Created promo $cleanCode ($cleanType $bonusValue)")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminTogglePromoCode(code: String, active: Boolean): Result<Unit> {
+        val cleanCode = code.trim().uppercase()
+        val path = "promo_codes/$cleanCode"
+        return try {
+            requireUserId()
+            db.collection("promo_codes").document(cleanCode).update("active", active).await()
+            writeAuditLog("PROMO_TOGGLED", "SYSTEM", "Promo $cleanCode active=$active")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeletePromoCode(code: String): Result<Unit> {
+        val cleanCode = code.trim().uppercase()
+        val path = "promo_codes/$cleanCode"
+        return try {
+            requireUserId()
+            db.collection("promo_codes").document(cleanCode).delete().await()
+            writeAuditLog("PROMO_DELETED", "SYSTEM", "Deleted promo $cleanCode")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun adminReplyTicket(ticketId: String, reply: String, closeTicket: Boolean): Result<Unit> {
         val path = "support_tickets/$ticketId"
         return try {
@@ -2213,22 +2545,34 @@ class ArenoraFirestoreRepository(
         }
     }
 
-    suspend fun adminCreateAnnouncement(title: String, message: String): Result<Unit> {
+    suspend fun adminCreateAnnouncement(
+        title: String,
+        message: String,
+        imageBase64: String = "",
+        bannerType: String = "OFFER"
+    ): Result<Unit> {
         val path = "announcements"
         return try {
             requireUserId()
             require(title.trim().length >= 2 && message.trim().length >= 2) {
                 "Enter announcement title and message."
             }
+            require(imageBase64.length <= 290_000) { "Banner image is too large." }
+            val cleanType = when (bannerType.trim().uppercase()) {
+                "ANNOUNCEMENT", "PROMO", "TOURNAMENT" -> bannerType.trim().uppercase()
+                else -> "OFFER"
+            }
             db.collection("announcements").document().set(
                 mapOf(
                     "title" to title.trim(),
                     "message" to message.trim(),
+                    "imageBase64" to imageBase64,
+                    "bannerType" to cleanType,
                     "active" to true,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            writeAuditLog("ANNOUNCEMENT_CREATED", "SYSTEM", title.trim())
+            writeAuditLog("ANNOUNCEMENT_CREATED", "SYSTEM", "[$cleanType] ${title.trim()}")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2248,6 +2592,21 @@ class ArenoraFirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteAnnouncement(announcementId: String): Result<Unit> {
+        val path = "announcements/$announcementId"
+        return try {
+            requireUserId()
+            db.collection("announcements").document(announcementId).delete().await()
+            writeAuditLog("ANNOUNCEMENT_DELETED", "SYSTEM", "Deleted banner $announcementId")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

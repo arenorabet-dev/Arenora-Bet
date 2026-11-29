@@ -11,10 +11,9 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // Email link verification gate intentionally removed per product specification
     function isVerifiedUser() {
-      return isSignedIn() &&
-             'email_verified' in request.auth.token &&
-             request.auth.token.email_verified == true;
+      return isSignedIn();
     }
 
     function isOwner(userId) {
@@ -34,19 +33,15 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        ('email_verified' in request.auth.token &&
-         'email' in request.auth.token &&
-         request.auth.token.email_verified == true &&
-         request.auth.token.email == 'arenorabet@gmail.com')
-      );
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email == 'arenorabet@gmail.com';
     }
 
     // --- Validation Helpers ---
     function isValidAppConfig(data) {
       return data.keys().hasAll(['activeUpiId', 'merchantName', 'minDeposit', 'maxDeposit', 'minWithdraw', 'maxWithdraw', 'bigSmallEnabled', 'numberDrawEnabled', 'dailyBetLimit', 'updatedAt']) &&
-             data.keys().hasOnly(['activeUpiId', 'merchantName', 'upiQrImageBase64', 'cryptoEnabled', 'cryptoNetwork', 'cryptoWalletAddress', 'cryptoInrRate', 'minDeposit', 'maxDeposit', 'minWithdraw', 'maxWithdraw', 'bigSmallEnabled', 'numberDrawEnabled', 'dailyBetLimit', 'updatedAt']) &&
+             data.keys().hasOnly(['activeUpiId', 'merchantName', 'upiQrImageBase64', 'cryptoEnabled', 'cryptoNetwork', 'cryptoWalletAddress', 'cryptoInrRate', 'minDeposit', 'maxDeposit', 'minWithdraw', 'maxWithdraw', 'bigSmallEnabled', 'colorPredictionEnabled', 'numberDrawEnabled', 'dailyBetLimit', 'updatedAt']) &&
              data.activeUpiId is string && data.activeUpiId.size() >= 3 && data.activeUpiId.size() <= 100 &&
              data.merchantName is string && data.merchantName.size() >= 2 && data.merchantName.size() <= 80 &&
              (!('upiQrImageBase64' in data) || (data.upiQrImageBase64 is string && data.upiQrImageBase64.size() <= 300000)) &&
@@ -59,6 +54,7 @@ service cloud.firestore {
              data.minWithdraw is number && data.minWithdraw >= 1 &&
              data.maxWithdraw is number && data.maxWithdraw >= data.minWithdraw &&
              data.bigSmallEnabled is bool &&
+             (!('colorPredictionEnabled' in data) || data.colorPredictionEnabled is bool) &&
              data.numberDrawEnabled is bool &&
              data.dailyBetLimit is number && data.dailyBetLimit >= 10 &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -116,9 +112,26 @@ service cloud.firestore {
 
     function isValidAnnouncement(data) {
       return data.keys().hasAll(['title', 'message', 'active', 'createdAt']) &&
-             data.keys().hasOnly(['title', 'message', 'active', 'createdAt']) &&
+             data.keys().hasOnly(['title', 'message', 'imageBase64', 'bannerType', 'active', 'createdAt']) &&
              data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
              data.message is string && data.message.size() >= 2 && data.message.size() <= 1000 &&
+             (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 300000)) &&
+             (!('bannerType' in data) || (data.bannerType is string && data.bannerType.size() <= 30)) &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidPromoCode(data) {
+      return data.keys().hasAll(['code', 'description', 'bonusType', 'bonusValue', 'minDeposit', 'maxBonus', 'maxUses', 'usedCount', 'active', 'createdAt']) &&
+             data.keys().hasOnly(['code', 'description', 'bonusType', 'bonusValue', 'minDeposit', 'maxBonus', 'maxUses', 'usedCount', 'active', 'createdAt']) &&
+             data.code is string && data.code.size() >= 2 && data.code.size() <= 32 &&
+             data.description is string && data.description.size() <= 200 &&
+             data.bonusType in ['PERCENT', 'FLAT'] &&
+             data.bonusValue is number && data.bonusValue > 0 &&
+             data.minDeposit is number && data.minDeposit >= 0 &&
+             data.maxBonus is number && data.maxBonus >= 0 &&
+             data.maxUses is int && data.maxUses >= 1 &&
+             data.usedCount is int && data.usedCount >= 0 &&
              data.active is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
@@ -154,10 +167,11 @@ service cloud.firestore {
 
     function isValidTournament(data) {
       return data.keys().hasAll(['title', 'mode', 'mapName', 'entryFee', 'prizePool', 'perKillReward', 'maxSlots', 'filledSlots', 'startTimeLabel', 'status', 'roomId', 'roomPassword', 'roomReleased', 'resultSummary', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['title', 'mode', 'mapName', 'entryFee', 'prizePool', 'perKillReward', 'maxSlots', 'filledSlots', 'startTimeLabel', 'status', 'roomId', 'roomPassword', 'roomReleased', 'resultSummary', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['title', 'mode', 'mapName', 'bannerImageBase64', 'entryFee', 'prizePool', 'perKillReward', 'maxSlots', 'filledSlots', 'startTimeLabel', 'status', 'roomId', 'roomPassword', 'roomReleased', 'resultSummary', 'createdAt', 'updatedAt']) &&
              data.title is string && data.title.size() >= 3 && data.title.size() <= 100 &&
              data.mode in ['SOLO', 'DUO', 'SQUAD'] &&
              data.mapName is string && data.mapName.size() >= 2 && data.mapName.size() <= 40 &&
+             (!('bannerImageBase64' in data) || (data.bannerImageBase64 is string && data.bannerImageBase64.size() <= 300000)) &&
              data.entryFee is number && data.entryFee >= 0 &&
              data.prizePool is number && data.prizePool >= 0 &&
              data.perKillReward is number && data.perKillReward >= 0 &&
@@ -189,7 +203,7 @@ service cloud.firestore {
 
     function isValidDeposit(data) {
       return data.keys().hasAll(['userId', 'userName', 'amount', 'utrNumber', 'upiIdUsed', 'status', 'adminRemark', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['userId', 'userName', 'amount', 'paymentMethod', 'cryptoNetwork', 'cryptoAmount', 'utrNumber', 'upiIdUsed', 'screenshotBase64', 'status', 'adminRemark', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'userName', 'amount', 'paymentMethod', 'cryptoNetwork', 'cryptoAmount', 'utrNumber', 'upiIdUsed', 'screenshotBase64', 'promoCode', 'promoBonusAmount', 'status', 'adminRemark', 'createdAt', 'updatedAt']) &&
              data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
              data.amount is number && data.amount >= 10 && data.amount <= 100000 &&
@@ -199,6 +213,8 @@ service cloud.firestore {
              data.utrNumber is string && data.utrNumber.size() >= 8 && data.utrNumber.size() <= 100 &&
              data.upiIdUsed is string && data.upiIdUsed.size() >= 3 && data.upiIdUsed.size() <= 140 &&
              (!('screenshotBase64' in data) || (data.screenshotBase64 is string && data.screenshotBase64.size() <= 300000)) &&
+             (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 32)) &&
+             (!('promoBonusAmount' in data) || (data.promoBonusAmount is number && data.promoBonusAmount >= 0)) &&
              data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
              data.adminRemark is string && data.adminRemark.size() <= 200 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -230,7 +246,7 @@ service cloud.firestore {
       return data.keys().hasAll(['userId', 'type', 'walletBucket', 'amount', 'tdsAmount', 'netAmount', 'referenceId', 'description', 'status', 'createdAt']) &&
              data.keys().hasOnly(['userId', 'type', 'walletBucket', 'amount', 'tdsAmount', 'netAmount', 'referenceId', 'description', 'status', 'createdAt']) &&
              data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.type in ['DEPOSIT', 'WITHDRAWAL', 'WITHDRAWAL_REFUND', 'TOURNAMENT_ENTRY', 'TOURNAMENT_WIN', 'GAME_ENTRY', 'GAME_WIN', 'REFERRAL_BONUS', 'REFERRAL_REVERSAL', 'ADMIN_ADJUSTMENT'] &&
+             data.type in ['DEPOSIT', 'PROMO_BONUS', 'WITHDRAWAL', 'WITHDRAWAL_REFUND', 'TOURNAMENT_ENTRY', 'TOURNAMENT_WIN', 'GAME_ENTRY', 'GAME_WIN', 'REFERRAL_BONUS', 'REFERRAL_REVERSAL', 'ADMIN_ADJUSTMENT', 'ADMIN_BONUS'] &&
              data.walletBucket in ['DEPOSIT', 'WINNING', 'BONUS'] &&
              data.amount is number && data.amount >= 0 &&
              data.tdsAmount is number && data.tdsAmount >= 0 &&
@@ -244,7 +260,7 @@ service cloud.firestore {
     function isValidGameRound(data) {
       return data.keys().hasAll(['gameType', 'title', 'periodCode', 'status', 'payoutMultiplier', 'winningOutcome', 'minStake', 'maxStake', 'createdAt', 'updatedAt']) &&
              data.keys().hasOnly(['gameType', 'market', 'title', 'periodCode', 'status', 'settlementMode', 'payoutMultiplier', 'singleNumberMultiplier', 'winningOutcome', 'minStake', 'maxStake', 'endsAtMillis', 'createdAt', 'updatedAt']) &&
-             data.gameType in ['BIG_SMALL', 'NUMBER_DRAW'] &&
+             data.gameType in ['BIG_SMALL', 'COLOR_PREDICTION', 'NUMBER_DRAW'] &&
              (!('market' in data) || (data.market is string && data.market.size() <= 30)) &&
              data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
              data.periodCode is string && data.periodCode.size() >= 2 && data.periodCode.size() <= 40 &&
@@ -265,7 +281,7 @@ service cloud.firestore {
              data.keys().hasOnly(['userId', 'roundId', 'gameType', 'market', 'selection', 'stake', 'potentialPayout', 'status', 'payout', 'createdAt']) &&
              data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.roundId is string && data.roundId.size() >= 1 && data.roundId.size() <= 128 &&
-             data.gameType in ['BIG_SMALL', 'NUMBER_DRAW'] &&
+             data.gameType in ['BIG_SMALL', 'COLOR_PREDICTION', 'NUMBER_DRAW'] &&
              (!('market' in data) || (data.market is string && data.market.size() <= 30)) &&
              data.selection is string && data.selection.size() >= 1 && data.selection.size() <= 40 &&
              data.stake is number && data.stake >= 1 &&
@@ -304,12 +320,10 @@ service cloud.firestore {
     // --- Collection Rules ---
 
     match /admins/{adminId} {
-      allow get: if isOwner(adminId) || isAdmin();
-      allow list: if isAdmin();
-      allow create, update, delete: if false; // Managed in Firebase Console only
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
     }
 
-    // Zero-PII referral code lookup (single-doc get only; list forbidden)
     match /referral_codes/{code} {
       allow get: if isValidId(code);
       allow list: if false;
@@ -319,10 +333,10 @@ service cloud.firestore {
         incoming().userId == request.auth.uid &&
         incoming().code == code &&
         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isAdmin();
     }
 
-    // Zero-PII unique Indian mobile index (get requires auth; list forbidden)
     match /phone_index/{phone} {
       allow get: if isSignedIn();
       allow list: if false;
@@ -395,11 +409,16 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(announcementId);
     }
 
+    match /promo_codes/{code} {
+      allow get, list: if isVerifiedUser() || isAdmin();
+      allow create, update: if isAdmin() && isValidId(code) && isValidPromoCode(incoming());
+      allow delete: if isAdmin() && isValidId(code);
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) || isAdmin();
       allow list: if isAdmin();
 
-      // Signup may create initial profile immediately before email verification completes
       allow create: if isValidId(userId) && isValidUser(incoming()) && (
         isAdmin() || (
           isOwner(userId) &&
@@ -416,7 +435,6 @@ service cloud.firestore {
         )
       );
 
-      // Profile/KYC/Balance updates require email verification (or Admin)
       allow update: if isValidId(userId) && isValidUser(incoming()) &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt && (
@@ -429,20 +447,13 @@ service cloud.firestore {
             incoming().referralRewarded == existing().referralRewarded &&
             incoming().referralCode == existing().referralCode &&
             (
-              // Action 1: Profile & Payout Details Update (balances & KYC untouched)
+              // Action 1: Profile & Payout Details Update (balances untouched)
               (incoming().depositBalance == existing().depositBalance &&
                incoming().winningBalance == existing().winningBalance &&
                incoming().bonusBalance == existing().bonusBalance &&
                incoming().kycStatus == existing().kycStatus &&
                incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'savedUpiId', 'savedBankAccount', 'savedBankIfsc', 'updatedAt'])) ||
-              // Action 2: KYC Submission (UNVERIFIED/REJECTED -> PENDING only)
-              (existing().kycStatus in ['UNVERIFIED', 'REJECTED'] &&
-               incoming().kycStatus == 'PENDING' &&
-               incoming().depositBalance == existing().depositBalance &&
-               incoming().winningBalance == existing().winningBalance &&
-               incoming().bonusBalance == existing().bonusBalance &&
-               incoming().diff(existing()).affectedKeys().hasOnly(['kycStatus', 'kycPanNumber', 'kycGovIdNumber', 'kycDocSummary', 'kycImageBase64', 'updatedAt'])) ||
-              // Action 3: Atomic Wallet Deduction (never increases any balance)
+              // Action 2: Atomic Wallet Deduction (never increases any balance)
               (incoming().depositBalance <= existing().depositBalance &&
                incoming().winningBalance <= existing().winningBalance &&
                incoming().bonusBalance <= existing().bonusBalance &&
@@ -452,7 +463,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if false;
+      allow delete: if isAdmin();
     }
 
     match /tournaments/{tournamentId} {
@@ -499,13 +510,13 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Withdrawals no longer require KYC
     match /withdrawals/{withdrawalId} {
       allow get, list: if (isVerifiedUser() || isAdmin()) && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(withdrawalId) && isVerifiedUser() && isValidWithdrawal(incoming()) &&
         incoming().userId == request.auth.uid &&
         incoming().status == 'PENDING' &&
-        incoming().payoutUtr == '' &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.kycStatus == 'VERIFIED';
+        incoming().payoutUtr == '';
       allow update: if isAdmin() && isValidId(withdrawalId) && isValidWithdrawal(incoming()) &&
         existing().status == 'PENDING' &&
         incoming().userId == existing().userId &&
@@ -533,13 +544,14 @@ service cloud.firestore {
       allow create: if isValidId(roundId) && isValidGameRound(incoming()) && (
         isAdmin() || (
           isVerifiedUser() &&
-          roundId.matches('^(BS|GALI|DISAWAR)_[A-Za-z0-9_\\-]+$') &&
+          roundId.matches('^(BS|CP|GALI|DISAWAR)_[A-Za-z0-9_\\-]+$') &&
           incoming().status == 'OPEN' &&
           incoming().winningOutcome == '' &&
           incoming().minStake == 10 &&
           incoming().maxStake == 10000 &&
           (
-            (incoming().gameType == 'BIG_SMALL' && incoming().payoutMultiplier <= 2.0 &&
+            ((incoming().gameType == 'BIG_SMALL' || incoming().gameType == 'COLOR_PREDICTION') &&
+             incoming().payoutMultiplier <= 2.0 &&
              (!('singleNumberMultiplier' in incoming()) || incoming().singleNumberMultiplier <= 9.0)) ||
             (incoming().gameType == 'NUMBER_DRAW' && incoming().payoutMultiplier <= 90.0)
           )

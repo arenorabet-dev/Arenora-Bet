@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Coins, Save, Upload, X } from "lucide-react";
+import { Check, Coins, Save, Tag, Upload, X } from "lucide-react";
 import { AppConfig, DepositRequest, WithdrawalRequest, formatInr, formatTs } from "../types";
 import { processDeposit, processWithdrawal, saveAppConfig } from "../services/adminFirestore";
 
@@ -24,6 +24,7 @@ export function PaymentsTab({ appConfig, deposits, withdrawals, notify }: Props)
   const [maxWd, setMaxWd] = useState("50000");
   const [dailyLimit, setDailyLimit] = useState("10000");
   const [bigSmallEnabled, setBigSmallEnabled] = useState(true);
+  const [colorPredictionEnabled, setColorPredictionEnabled] = useState(true);
   const [numberDrawEnabled, setNumberDrawEnabled] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -46,6 +47,7 @@ export function PaymentsTab({ appConfig, deposits, withdrawals, notify }: Props)
     setMaxWd(String(appConfig.maxWithdraw || 50000));
     setDailyLimit(String(appConfig.dailyBetLimit || 10000));
     setBigSmallEnabled(appConfig.bigSmallEnabled ?? true);
+    setColorPredictionEnabled(appConfig.colorPredictionEnabled ?? true);
     setNumberDrawEnabled(appConfig.numberDrawEnabled ?? true);
   }, [appConfig]);
 
@@ -83,6 +85,7 @@ export function PaymentsTab({ appConfig, deposits, withdrawals, notify }: Props)
         minWithdraw: Number(minWd) || 200,
         maxWithdraw: Number(maxWd) || 50000,
         bigSmallEnabled,
+        colorPredictionEnabled,
         numberDrawEnabled,
         dailyBetLimit: Number(dailyLimit) || 10000
       });
@@ -206,11 +209,15 @@ export function PaymentsTab({ appConfig, deposits, withdrawals, notify }: Props)
         <div className="flex flex-wrap gap-4 text-sm text-slate-300">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={bigSmallEnabled} onChange={(e) => setBigSmallEnabled(e.target.checked)} className="accent-amber-500" />
-            <span>Big / Small Enabled</span>
+            <span>Big / Small 3-Min</span>
           </label>
           <label className="flex items-center gap-2">
-            <input type="checkbox" checked={numberDrawEnabled} onChange={(e) => setNumberDrawEnabled(e.target.checked)} className="accent-purple-500" />
-            <span>Gali / Disawar Enabled</span>
+            <input type="checkbox" checked={colorPredictionEnabled} onChange={(e) => setColorPredictionEnabled(e.target.checked)} className="accent-emerald-500" />
+            <span>Color Prediction 3-Min</span>
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={numberDrawEnabled} onChange={(e) => setNumberDrawEnabled(e.target.checked)} className="accent-sky-500" />
+            <span>Gali / Disawar</span>
           </label>
         </div>
 
@@ -246,6 +253,12 @@ export function PaymentsTab({ appConfig, deposits, withdrawals, notify }: Props)
                     {isCrypto && dep.cryptoAmount && (
                       <div className="text-xs text-emerald-300">
                         {dep.cryptoNetwork}: {dep.cryptoAmount}
+                      </div>
+                    )}
+                    {dep.promoCode && (
+                      <div className="mt-1 inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-xs font-bold text-emerald-300 border border-emerald-500/30">
+                        <Tag className="h-3 w-3" />
+                        Promo {dep.promoCode} (+{formatInr(dep.promoBonusAmount || 0)} Bonus on approval)
                       </div>
                     )}
                   </div>

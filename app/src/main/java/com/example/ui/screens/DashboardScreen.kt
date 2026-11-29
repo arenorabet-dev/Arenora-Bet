@@ -63,6 +63,7 @@ import com.example.ui.WalletModeTab
 import com.example.ui.components.InfoNoticeBanner
 import com.example.ui.components.ObsidianCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.decodeBase64ToImageBitmap
 import com.example.ui.components.formatFirestoreTimestamp
 import com.example.ui.components.formatInr
 import com.example.ui.theme.AmberContainer
@@ -73,6 +74,7 @@ import com.example.ui.theme.EmeraldWin
 import com.example.ui.theme.GoldHighlight
 import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.SkyContainer
+import com.example.ui.theme.SkyHighlight
 import com.example.ui.theme.SkyInfo
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
@@ -107,6 +109,10 @@ fun DashboardScreen(
         gameRounds.firstOrNull { it.gameType == "BIG_SMALL" && it.status == "OPEN" && (it.endsAtMillis == 0L || it.endsAtMillis > nowMs) }
             ?: gameRounds.firstOrNull { it.gameType == "BIG_SMALL" && it.status == "OPEN" }
     }
+    val activeCp = remember(gameRounds, nowMs) {
+        gameRounds.firstOrNull { it.gameType == "COLOR_PREDICTION" && it.status == "OPEN" && (it.endsAtMillis == 0L || it.endsAtMillis > nowMs) }
+            ?: gameRounds.firstOrNull { it.gameType == "COLOR_PREDICTION" && it.status == "OPEN" }
+    }
     val openDraws = remember(gameRounds) {
         gameRounds.filter { it.gameType == "NUMBER_DRAW" && it.status == "OPEN" }
     }
@@ -119,23 +125,46 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Active Admin Announcements
+        // Active Admin Offer Banners & Announcements
         if (activeAnnouncements.isNotEmpty()) {
-            items(activeAnnouncements.take(2), key = { it.id }) { ann ->
+            items(activeAnnouncements.take(4), key = { it.id }) { ann ->
+                val bannerImg = remember(ann.imageBase64) { decodeBase64ToImageBitmap(ann.imageBase64) }
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = AmberContainer.copy(alpha = 0.4f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = SlateCard,
                     border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.6f))
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(Icons.Default.Campaign, contentDescription = "Announcement", tint = AmberGold)
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(ann.title, style = MaterialTheme.typography.titleSmall, color = GoldHighlight)
-                            Text(ann.message, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (bannerImg != null) {
+                            Image(
+                                bitmap = bannerImg,
+                                contentDescription = ann.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().height(136.dp)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(Icons.Default.Campaign, contentDescription = "Banner", tint = AmberGold)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(ann.title, style = MaterialTheme.typography.titleSmall, color = GoldHighlight, modifier = Modifier.weight(1f))
+                                    StatusPill(
+                                        text = ann.bannerType.ifBlank { "OFFER" },
+                                        color = GoldHighlight,
+                                        containerColor = AmberContainer
+                                    )
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(ann.message, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                            }
                         }
                     }
                 }
@@ -166,9 +195,9 @@ fun DashboardScreen(
                         )
                     }
                     StatusPill(
-                        text = "KYC: ${user.kycStatus}",
-                        color = if (user.kycStatus == "VERIFIED") EmeraldHighlight else GoldHighlight,
-                        containerColor = if (user.kycStatus == "VERIFIED") EmeraldContainer else AmberContainer
+                        text = if (user.accountStatus == "BANNED") "BLOCKED" else "ACTIVE WALLET",
+                        color = if (user.accountStatus == "BANNED") Color(0xFFEF4444) else EmeraldHighlight,
+                        containerColor = if (user.accountStatus == "BANNED") Color(0xFF450A0A) else EmeraldContainer
                     )
                 }
 
@@ -256,14 +285,24 @@ fun DashboardScreen(
 
         // Mini-Games Quick Entry Cards (Admin & Live Period synced)
         val showBigSmall = appConfig?.bigSmallEnabled ?: true
+        val showColorPrediction = appConfig?.colorPredictionEnabled ?: true
         val showNumberDraw = appConfig?.numberDrawEnabled ?: true
-        if (showBigSmall || showNumberDraw) {
+        if (showBigSmall || showColorPrediction || showNumberDraw) {
             item {
                 val bsTimerText = remember(activeBs, nowMs) {
-                    val round = activeBs ?: return@remember "3-Min Period • 1.95x / 9x"
+                    val round = activeBs ?: return@remember "3-Min Auto • 1.95x / 9x"
                     if (round.endsAtMillis > 0L) {
                         val rem = ((round.endsAtMillis - nowMs) / 1000L).coerceAtLeast(0L)
-                        "${round.periodCode} • %02d:%02d".format(rem / 60L, rem % 60L)
+                        "%02d:%02d • 1.95x / 9x".format(rem / 60L, rem % 60L)
+                    } else {
+                        "${round.periodCode} • LIVE"
+                    }
+                }
+                val cpTimerText = remember(activeCp, nowMs) {
+                    val round = activeCp ?: return@remember "3-Min Auto • 2x / 4.5x"
+                    if (round.endsAtMillis > 0L) {
+                        val rem = ((round.endsAtMillis - nowMs) / 1000L).coerceAtLeast(0L)
+                        "%02d:%02d • Color Win".format(rem / 60L, rem % 60L)
                     } else {
                         "${round.periodCode} • LIVE"
                     }
@@ -272,39 +311,68 @@ fun DashboardScreen(
                     when {
                         lastDraw != null -> "Last ${lastDraw.market.ifBlank { "DRAW" }}: ${lastDraw.winningOutcome} • 90x"
                         openDraws.isNotEmpty() -> "${openDraws.size} open slots • 90x Jodi"
-                        else -> "Gali & Disawar 00–99"
+                        else -> "Gali & Disawar 00–99 • 90x Instant Win"
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (showBigSmall) {
-                        ObsidianCard(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { viewModel.openGameMode(GameModeTab.BIG_SMALL) }
-                                .testTag("dash_big_small_card"),
-                            borderColor = SkyInfo.copy(alpha = 0.45f)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (showBigSmall || showColorPrediction) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Default.Casino, contentDescription = null, tint = SkyInfo)
-                            Spacer(Modifier.height(6.dp))
-                            Text("Big / Small", style = MaterialTheme.typography.titleSmall)
-                            Text(bsTimerText, style = MaterialTheme.typography.bodySmall, color = GoldHighlight)
+                            if (showBigSmall) {
+                                ObsidianCard(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { viewModel.openGameMode(GameModeTab.BIG_SMALL) }
+                                        .testTag("dash_big_small_card"),
+                                    borderColor = SkyInfo.copy(alpha = 0.45f)
+                                ) {
+                                    Icon(Icons.Default.Casino, contentDescription = null, tint = SkyHighlight)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("Big / Small", style = MaterialTheme.typography.titleSmall)
+                                    Text(bsTimerText, style = MaterialTheme.typography.bodySmall, color = GoldHighlight)
+                                }
+                            }
+                            if (showColorPrediction) {
+                                ObsidianCard(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { viewModel.openGameMode(GameModeTab.COLOR_PREDICTION) }
+                                        .testTag("dash_color_win_card"),
+                                    borderColor = EmeraldWin.copy(alpha = 0.45f)
+                                ) {
+                                    Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = EmeraldHighlight)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("Color Win", style = MaterialTheme.typography.titleSmall)
+                                    Text(cpTimerText, style = MaterialTheme.typography.bodySmall, color = EmeraldHighlight)
+                                }
+                            }
                         }
                     }
                     if (showNumberDraw) {
                         ObsidianCard(
                             modifier = Modifier
-                                .weight(1f)
+                                .fillMaxWidth()
                                 .clickable { viewModel.openGameMode(GameModeTab.NUMBER_DRAW) }
                                 .testTag("dash_number_draw_card"),
                             borderColor = AmberGold.copy(alpha = 0.45f)
                         ) {
-                            Icon(Icons.Default.Numbers, contentDescription = null, tint = AmberGold)
-                            Spacer(Modifier.height(6.dp))
-                            Text("Gali / Disawar", style = MaterialTheme.typography.titleSmall)
-                            Text(drawSubText, style = MaterialTheme.typography.bodySmall, color = EmeraldHighlight)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Numbers, contentDescription = null, tint = AmberGold)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text("Gali / Disawar Jodi", style = MaterialTheme.typography.titleSmall)
+                                        Text(drawSubText, style = MaterialTheme.typography.bodySmall, color = GoldHighlight)
+                                    }
+                                }
+                                StatusPill("90x", EmeraldHighlight, EmeraldContainer)
+                            }
                         }
                     }
                 }
@@ -344,9 +412,24 @@ fun DashboardScreen(
             }
         } else {
             items(liveAndUpcoming.take(4), key = { it.id }) { tourney ->
+                val bannerImg = remember(tourney.bannerImageBase64) {
+                    decodeBase64ToImageBitmap(tourney.bannerImageBase64)
+                }
                 ObsidianCard(
                     modifier = Modifier.clickable { viewModel.openGameMode(GameModeTab.FREE_FIRE) }
                 ) {
+                    if (bannerImg != null) {
+                        Image(
+                            bitmap = bannerImg,
+                            contentDescription = "${tourney.title} banner",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(110.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -419,7 +502,7 @@ fun DashboardScreen(
             }
         } else {
             items(transactions.take(5), key = { it.id }) { tx ->
-                val isCredit = tx.type in listOf("DEPOSIT", "TOURNAMENT_WIN", "GAME_WIN", "WITHDRAWAL_REFUND", "REFERRAL_BONUS")
+                val isCredit = tx.type in listOf("DEPOSIT", "TOURNAMENT_WIN", "GAME_WIN", "WITHDRAWAL_REFUND", "REFERRAL_BONUS", "ADMIN_BONUS", "PROMO_BONUS")
                 ObsidianCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

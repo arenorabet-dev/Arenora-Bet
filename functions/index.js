@@ -1,12 +1,252 @@
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { initializeApp } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const dns = require("node:dns/promises");
 const disposableDomains = require("disposable-email-domains");
 
 initializeApp();
 const db = getFirestore("ai-studio-android-arenora-891d625d-9f90-452c-a3fe-59115b766898");
+const adminAuth = getAuth();
 const disposableSet = new Set(disposableDomains);
+
+const ADMIN_EMAIL = "arenorabet@gmail.com";
+const IST_OFFSET_MS = 19800000;
+const ROUND_3M_MS = 180000;
+
+function isAdminAuth(auth) {
+  return Boolean(
+    auth &&
+    auth.token &&
+    typeof auth.token.email === "string" &&
+    auth.token.email.toLowerCase() === ADMIN_EMAIL
+  );
+}
+
+function getCurrentIst3MinSlot(nowMs = Date.now()) {
+  const istNow = new Date(nowMs + IST_OFFSET_MS);
+  const year = istNow.getUTCFullYear();
+  const month = String(istNow.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(istNow.getUTCDate()).padStart(2, "0");
+  const dayKey = `${year}${month}${day}`;
+
+  const istMidnightUtcMs = Date.UTC(year, istNow.getUTCMonth(), istNow.getUTCDate()) - IST_OFFSET_MS;
+  const elapsedMs = Math.max(0, nowMs - istMidnightUtcMs);
+  const slotIndex = Math.floor(elapsedMs / ROUND_3M_MS) + 1;
+  const endsAtMillis = istMidnightUtcMs + slotIndex * ROUND_3M_MS;
+
+  return { dayKey, slotIndex, endsAtMillis };
+}
+
+async function ensureActive3MinLobbies(nowMs = Date.now()) {
+  const { dayKey, slotIndex, endsAtMillis } = getCurrentIst3MinSlot(nowMs);
+  const slotPadded = String(slotIndex).padStart(4, "0");
+
+  const specs = [
+    {
+      docId: `BS_${dayKey}_${slotIndex}`,
+      gameType: "BIG_SMALL",
+      market: "BS_3M",
+      title: "Big / Small 3-Min",
+      periodCode: `${dayKey}03${slotPadded}`,
+      payoutMultiplier: 1.95,
+      singleNumberMultiplier: 9.0,
+    },
+    {
+      docId: `CP_${dayKey}_${slotIndex}`,
+      gameType: "COLOR_PREDICTION",
+      market: "CP_3M",
+      title: "Color Prediction 3-Min",
+      periodCode: `${dayKey}04${slotPadded}`,
+      payoutMultiplier: 2.0,
+      singleNumberMultiplier: 9.0,
+    },
+  ];
+
+  for (const s of specs) {
+    const ref = db.collection("game_rounds").doc(s.docId);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      await ref.create({
+        gameType: s.gameType,
+        market: s.market,
+        title: s.title,
+        periodCode: s.periodCode,
+        status: "OPEN",
+        settlementMode: "AUTO",
+        payoutMultiplier: s.payoutMultiplier,
+        singleNumberMultiplier: s.singleNumberMultiplier,
+        winningOutcome: "",
+        minStake: 10,
+        maxStake: 10000,
+        endsAtMillis,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      }).catch(() => {});
+    }
+  }
+}
+
+function evaluateGameHit(gameType, selection, candOutcome, sizeMatch, colorMatches, cleanOutcome) {
+  const sel = String(selection || "").trim().toUpperCase();
+  if (gameType === "BIG_SMALL") {
+    return sel === cleanOutcome || (sizeMatch && sel === sizeMatch);
+  }
+  if (gameType === "COLOR_PREDICTION") {
+    return sel === cleanOutcome || colorMatches.includes(sel);
+  }
+  return sel.padStart(2, "0") === cleanOutcome;
+}
+
+async function settleRoundCore(roundId, { autoLeastPayout, winningOutcome, actorUid, actorEmail }) {
+  const roundRef = db.collection("game_rounds").doc(roundId);
+  const entriesSnap = await db.collection("game_entries").where("roundId", "==", roundId).get();
+
+  let chosenOutcomeResult = "";
+  await db.runTransaction(async (tx) => {
+    const roundSnap = await tx.get(roundRef);
+    if (!roundSnap.exists) throw new HttpsError("not-found", "Round not found.");
+    const roundData = roundSnap.data();
+    if (roundData.status === "SETTLED") {
+      chosenOutcomeResult = roundData.winningOutcome || "";
+      return;
+    }
+
+    const gameType = roundData.gameType || "BIG_SMALL";
+    const openDocs = entriesSnap.docs.filter((d) => d.data().status === "OPEN");
+
+    let rawOutcome = String(winningOutcome || "").trim().toUpperCase();
+    if (autoLeastPayout || !rawOutcome) {
+      const candidates =
+        gameType === "BIG_SMALL" || gameType === "COLOR_PREDICTION"
+          ? Array.from({ length: 10 }, (_, i) => String(i))
+          : Array.from({ length: 100 }, (_, i) => String(i).padStart(2, "0"));
+
+      let minLiability = Infinity;
+      let tied = [];
+      for (const cand of candidates) {
+        const candNum = gameType === "NUMBER_DRAW" ? -1 : parseInt(cand, 10);
+        const candSize = gameType === "BIG_SMALL" ? (candNum >= 5 ? "BIG" : "SMALL") : "";
+        const candColors = [];
+        if (gameType === "COLOR_PREDICTION") {
+          candColors.push(candNum % 2 === 1 ? "GREEN" : "RED");
+          if (candNum === 0 || candNum === 5) candColors.push("VIOLET");
+        }
+        let totalPay = 0;
+        for (const doc of openDocs) {
+          const hit = evaluateGameHit(gameType, doc.data().selection, cand, candSize, candColors, cand);
+          if (hit) totalPay += Number(doc.data().potentialPayout || 0);
+        }
+        if (totalPay < minLiability - 0.001) {
+          minLiability = totalPay;
+          tied = [cand];
+        } else if (Math.abs(totalPay - minLiability) <= 0.001) {
+          tied.push(cand);
+        }
+      }
+      rawOutcome = tied[Math.floor(Math.random() * tied.length)];
+    }
+
+    let cleanOutcome = rawOutcome;
+    let sizeMatch = "";
+    let colorMatches = [];
+
+    if (gameType === "BIG_SMALL") {
+      if (/^[0-9]$/.test(rawOutcome)) {
+        const d = parseInt(rawOutcome, 10);
+        sizeMatch = d >= 5 ? "BIG" : "SMALL";
+      } else if (rawOutcome === "BIG" || rawOutcome === "SMALL") {
+        sizeMatch = rawOutcome;
+      } else {
+        throw new HttpsError("invalid-argument", "Big/Small requires 0-9, BIG, or SMALL.");
+      }
+    } else if (gameType === "COLOR_PREDICTION") {
+      if (/^[0-9]$/.test(rawOutcome)) {
+        const d = parseInt(rawOutcome, 10);
+        colorMatches = [d % 2 === 1 ? "GREEN" : "RED"];
+        if (d === 0 || d === 5) colorMatches.push("VIOLET");
+      } else if (rawOutcome === "GREEN" || rawOutcome === "RED" || rawOutcome === "VIOLET") {
+        colorMatches = [rawOutcome];
+      } else {
+        throw new HttpsError("invalid-argument", "Color Prediction requires 0-9, GREEN, RED, or VIOLET.");
+      }
+    } else {
+      const digits = rawOutcome.replace(/\D/g, "");
+      if (digits.length < 1 || digits.length > 2) {
+        throw new HttpsError("invalid-argument", "Gali/Disawar requires a 2-digit number (00-99).");
+      }
+      cleanOutcome = digits.padStart(2, "0");
+    }
+    chosenOutcomeResult = cleanOutcome;
+
+    const winners = openDocs.filter((d) =>
+      evaluateGameHit(gameType, d.data().selection, cleanOutcome, sizeMatch, colorMatches, cleanOutcome)
+    );
+    const losers = openDocs.filter((d) =>
+      !evaluateGameHit(gameType, d.data().selection, cleanOutcome, sizeMatch, colorMatches, cleanOutcome)
+    );
+
+    const payoutByUser = new Map();
+    for (const d of winners) {
+      const uid = d.data().userId;
+      const pot = Number(d.data().potentialPayout || 0);
+      if (uid && pot > 0) {
+        payoutByUser.set(uid, (payoutByUser.get(uid) || 0) + pot);
+      }
+    }
+
+    const userSnaps = new Map();
+    for (const uid of payoutByUser.keys()) {
+      userSnaps.set(uid, await tx.get(db.collection("users").doc(uid)));
+    }
+
+    tx.update(roundRef, {
+      status: "SETTLED",
+      settlementMode: autoLeastPayout ? "AUTO" : (roundData.settlementMode || "MANUAL"),
+      winningOutcome: cleanOutcome,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    for (const d of winners) {
+      tx.update(d.ref, { status: "WON", payout: Number(d.data().potentialPayout || 0) });
+    }
+    for (const d of losers) {
+      tx.update(d.ref, { status: "LOST", payout: 0 });
+    }
+    for (const [uid, winAmt] of payoutByUser.entries()) {
+      const uSnap = userSnaps.get(uid);
+      if (uSnap && uSnap.exists) {
+        const curWin = Number(uSnap.data().winningBalance || 0);
+        tx.update(uSnap.ref, {
+          winningBalance: curWin + winAmt,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        tx.set(db.collection("transactions").doc(), {
+          userId: uid,
+          type: "GAME_WIN",
+          walletBucket: "WINNING",
+          amount: winAmt,
+          tdsAmount: 0,
+          netAmount: winAmt,
+          referenceId: roundId.slice(0, 24),
+          description: `Won ${gameType} (${cleanOutcome})`,
+          status: "COMPLETED",
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
+    }
+    tx.set(db.collection("audit_logs").doc(), {
+      adminId: actorUid || "AUTO_SYSTEM",
+      adminEmail: actorEmail || "system-auto",
+      action: autoLeastPayout ? "GAME_ROUND_AUTO_SETTLED" : "GAME_ROUND_SETTLED",
+      targetUserId: "SYSTEM",
+      details: `Settled ${roundId} (${autoLeastPayout ? "AUTO Least-Payout" : "MANUAL"}) -> ${cleanOutcome}`,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  });
+
+  return chosenOutcomeResult;
+}
 
 exports.validateEmailMx = onCall(async (request) => {
   const email = String(request.data?.email || "").trim().toLowerCase();
@@ -33,12 +273,8 @@ exports.adminCreditOrRevokeReferral = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Authentication required.");
   }
-  const adminDoc = await db.collection("admins").doc(request.auth.uid).get();
-  const isEmailAdmin =
-    request.auth.token.email_verified === true &&
-    request.auth.token.email === "arenorabet@gmail.com";
-  if (!adminDoc.exists && !isEmailAdmin) {
-    throw new HttpsError("permission-denied", "Admin privileges required.");
+  if (!isAdminAuth(request.auth)) {
+    throw new HttpsError("permission-denied", "Only arenorabet@gmail.com can perform admin actions.");
   }
 
   const { referralId, action, reason } = request.data || {};
@@ -142,7 +378,7 @@ exports.adminCreditOrRevokeReferral = onCall(async (request) => {
 
     tx.set(db.collection("audit_logs").doc(), {
       adminId: request.auth.uid,
-      adminEmail: request.auth.token.email || "admin",
+      adminEmail: request.auth.token.email || ADMIN_EMAIL,
       action: `REFERRAL_${action}`,
       targetUserId: refData.referrerId,
       details: `${action} referral ${referralId}: ${reason || ""}`,
@@ -157,12 +393,8 @@ exports.adminSettleGameRound = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Authentication required.");
   }
-  const adminDoc = await db.collection("admins").doc(request.auth.uid).get();
-  const isEmailAdmin =
-    request.auth.token.email_verified === true &&
-    request.auth.token.email === "arenorabet@gmail.com";
-  if (!adminDoc.exists && !isEmailAdmin) {
-    throw new HttpsError("permission-denied", "Admin privileges required.");
+  if (!isAdminAuth(request.auth)) {
+    throw new HttpsError("permission-denied", "Only arenorabet@gmail.com can settle rounds manually.");
   }
 
   const roundId = String(request.data?.roundId || "").trim();
@@ -172,149 +404,207 @@ exports.adminSettleGameRound = onCall(async (request) => {
     throw new HttpsError("invalid-argument", "roundId and winningOutcome (or autoLeastPayout=true) are required.");
   }
 
-  const roundRef = db.collection("game_rounds").doc(roundId);
-  const entriesSnap = await db.collection("game_entries").where("roundId", "==", roundId).get();
-
-  let chosenOutcomeResult = rawOutcomeInput;
-  await db.runTransaction(async (tx) => {
-    const roundSnap = await tx.get(roundRef);
-    if (!roundSnap.exists) throw new HttpsError("not-found", "Round not found.");
-    const roundData = roundSnap.data();
-    if (roundData.status === "SETTLED") {
-      throw new HttpsError("failed-precondition", "Round already settled.");
-    }
-
-    const gameType = roundData.gameType || "BIG_SMALL";
-    const openDocs = entriesSnap.docs.filter((d) => d.data().status === "OPEN");
-
-    let rawOutcome = rawOutcomeInput;
-    if (autoLeastPayout) {
-      const candidates = gameType === "BIG_SMALL"
-        ? Array.from({ length: 10 }, (_, i) => String(i))
-        : Array.from({ length: 100 }, (_, i) => String(i).padStart(2, "0"));
-      let minLiability = Infinity;
-      let tied = [];
-      for (const cand of candidates) {
-        const candNum = gameType === "BIG_SMALL" ? parseInt(cand, 10) : -1;
-        const candSize = gameType === "BIG_SMALL" ? (candNum >= 5 ? "BIG" : "SMALL") : "";
-        const candParity = gameType === "BIG_SMALL" ? (candNum % 2 === 1 ? "JADE" : "CYAN") : "";
-        const candViolet = gameType === "BIG_SMALL" && (candNum === 0 || candNum === 5);
-        let totalPay = 0;
-        for (const doc of openDocs) {
-          const sel = String(doc.data().selection || "").trim().toUpperCase();
-          const hit = gameType === "BIG_SMALL"
-            ? (sel === cand || sel === candSize || sel === candParity || (candViolet && sel === "VIOLET"))
-            : (sel.padStart(2, "0") === cand);
-          if (hit) totalPay += Number(doc.data().potentialPayout || 0);
-        }
-        if (totalPay < minLiability - 0.001) {
-          minLiability = totalPay;
-          tied = [cand];
-        } else if (Math.abs(totalPay - minLiability) <= 0.001) {
-          tied.push(cand);
-        }
-      }
-      rawOutcome = tied[Math.floor(Math.random() * tied.length)];
-    }
-
-    let cleanOutcome = rawOutcome;
-    let sizeMatch = "";
-    let colorParityMatch = "";
-    let violetMatch = false;
-
-    if (gameType === "BIG_SMALL") {
-      if (/^[0-9]$/.test(rawOutcome)) {
-        const d = parseInt(rawOutcome, 10);
-        sizeMatch = d >= 5 ? "BIG" : "SMALL";
-        colorParityMatch = d % 2 === 1 ? "JADE" : "CYAN";
-        violetMatch = d === 0 || d === 5;
-      } else if (rawOutcome === "BIG" || rawOutcome === "SMALL") {
-        sizeMatch = rawOutcome;
-      } else if (rawOutcome === "JADE" || rawOutcome === "CYAN" || rawOutcome === "VIOLET") {
-        colorParityMatch = rawOutcome;
-      } else {
-        throw new HttpsError("invalid-argument", "Big/Small requires 0-9, BIG, SMALL, JADE, CYAN, or VIOLET.");
-      }
-    } else {
-      const digits = rawOutcome.replace(/\D/g, "");
-      if (digits.length < 1 || digits.length > 2) {
-        throw new HttpsError("invalid-argument", "Gali/Disawar requires a 2-digit number (00-99).");
-      }
-      cleanOutcome = digits.padStart(2, "0");
-    }
-    chosenOutcomeResult = cleanOutcome;
-
-    const isWin = (sel) => {
-      const s = String(sel || "").trim().toUpperCase();
-      if (gameType === "BIG_SMALL") {
-        return s === cleanOutcome ||
-          (sizeMatch && s === sizeMatch) ||
-          (colorParityMatch && s === colorParityMatch) ||
-          (violetMatch && s === "VIOLET");
-      }
-      return s.padStart(2, "0") === cleanOutcome;
-    };
-
-    const winners = openDocs.filter((d) => isWin(d.data().selection));
-    const losers = openDocs.filter((d) => !isWin(d.data().selection));
-
-    const payoutByUser = new Map();
-    for (const d of winners) {
-      const uid = d.data().userId;
-      const pot = Number(d.data().potentialPayout || 0);
-      if (uid && pot > 0) {
-        payoutByUser.set(uid, (payoutByUser.get(uid) || 0) + pot);
-      }
-    }
-
-    const userSnaps = new Map();
-    for (const uid of payoutByUser.keys()) {
-      userSnaps.set(uid, await tx.get(db.collection("users").doc(uid)));
-    }
-
-    tx.update(roundRef, {
-      status: "SETTLED",
-      settlementMode: autoLeastPayout ? "AUTO" : (roundData.settlementMode || "MANUAL"),
-      winningOutcome: cleanOutcome,
-      updatedAt: FieldValue.serverTimestamp(),
-    });
-    for (const d of winners) {
-      tx.update(d.ref, { status: "WON", payout: Number(d.data().potentialPayout || 0) });
-    }
-    for (const d of losers) {
-      tx.update(d.ref, { status: "LOST", payout: 0 });
-    }
-    for (const [uid, winAmt] of payoutByUser.entries()) {
-      const uSnap = userSnaps.get(uid);
-      if (uSnap && uSnap.exists) {
-        const curWin = Number(uSnap.data().winningBalance || 0);
-        tx.update(uSnap.ref, {
-          winningBalance: curWin + winAmt,
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-        tx.set(db.collection("transactions").doc(), {
-          userId: uid,
-          type: "GAME_WIN",
-          walletBucket: "WINNING",
-          amount: winAmt,
-          tdsAmount: 0,
-          netAmount: winAmt,
-          referenceId: roundId.slice(0, 24),
-          description: `Won ${gameType} (${cleanOutcome})`,
-          status: "COMPLETED",
-          createdAt: FieldValue.serverTimestamp(),
-        });
-      }
-    }
-    tx.set(db.collection("audit_logs").doc(), {
-      adminId: request.auth.uid,
-      adminEmail: request.auth.token.email || "admin",
-      action: autoLeastPayout ? "GAME_ROUND_AUTO_SETTLED" : "GAME_ROUND_SETTLED",
-      targetUserId: "SYSTEM",
-      details: `Settled round ${roundId} (${autoLeastPayout ? "AUTO Least-Payout" : "MANUAL"}) with ${cleanOutcome}`,
-      createdAt: FieldValue.serverTimestamp(),
-    });
+  const winningOutcome = await settleRoundCore(roundId, {
+    autoLeastPayout,
+    winningOutcome: rawOutcomeInput,
+    actorUid: request.auth.uid,
+    actorEmail: request.auth.token.email || ADMIN_EMAIL,
   });
 
-  return { success: true, winningOutcome: chosenOutcomeResult };
+  return { success: true, winningOutcome };
+});
+
+// Called by any authenticated client when the 3-minute countdown reaches 00:00
+exports.settleExpiredGameRounds = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Authentication required.");
+  }
+  const nowMs = Date.now();
+  const openSnap = await db.collection("game_rounds").where("status", "==", "OPEN").get();
+  const settledIds = [];
+  for (const doc of openSnap.docs) {
+    const endsAt = Number(doc.data().endsAtMillis || 0);
+    if (endsAt > 0 && endsAt <= nowMs) {
+      await settleRoundCore(doc.id, {
+        autoLeastPayout: true,
+        winningOutcome: "",
+        actorUid: "AUTO_SYSTEM",
+        actorEmail: "auto-least-payout@arenora",
+      }).catch(() => {});
+      settledIds.push(doc.id);
+    }
+  }
+  await ensureActive3MinLobbies(nowMs);
+  return { success: true, settledIds };
+});
+
+// 1-minute scheduled fallback ensuring rounds settle even when no admin or player is online
+exports.autoSettleScheduledCron = onSchedule("every 1 minutes", async () => {
+  const nowMs = Date.now();
+  const openSnap = await db.collection("game_rounds").where("status", "==", "OPEN").get();
+  for (const doc of openSnap.docs) {
+    const endsAt = Number(doc.data().endsAtMillis || 0);
+    if (endsAt > 0 && endsAt <= nowMs) {
+      await settleRoundCore(doc.id, {
+        autoLeastPayout: true,
+        winningOutcome: "",
+        actorUid: "AUTO_CRON",
+        actorEmail: "auto-cron@arenora",
+      }).catch(() => {});
+    }
+  }
+  await ensureActive3MinLobbies(nowMs);
+});
+
+// Admin-only user management (Block/Unblock, Password Reset, Balance Edit, Bonus Grant, Full User Delete)
+exports.adminManageUser = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Authentication required.");
+  }
+  if (!isAdminAuth(request.auth)) {
+    throw new HttpsError("permission-denied", "Only arenorabet@gmail.com can manage users.");
+  }
+
+  const { action, targetUserId, newPassword, depositBalance, winningBalance, bonusBalance, bonusAmount, reason } = request.data || {};
+  const uid = String(targetUserId || "").trim();
+  if (!uid) {
+    throw new HttpsError("invalid-argument", "targetUserId is required.");
+  }
+
+  const userRef = db.collection("users").doc(uid);
+
+  if (action === "BLOCK" || action === "UNBLOCK") {
+    const ban = action === "BLOCK";
+    await adminAuth.updateUser(uid, { disabled: ban }).catch(() => {});
+    await userRef.update({
+      accountStatus: ban ? "BANNED" : "ACTIVE",
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    await db.collection("audit_logs").add({
+      adminId: request.auth.uid,
+      adminEmail: ADMIN_EMAIL,
+      action: ban ? "USER_BLOCKED" : "USER_UNBLOCKED",
+      targetUserId: uid,
+      details: `${ban ? "Blocked" : "Unblocked"} user ${uid}`,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return { success: true };
+  }
+
+  if (action === "UPDATE_PASSWORD") {
+    const pass = String(newPassword || "");
+    if (pass.length < 8) {
+      throw new HttpsError("invalid-argument", "New password must be at least 8 characters.");
+    }
+    await adminAuth.updateUser(uid, { password: pass });
+    await db.collection("audit_logs").add({
+      adminId: request.auth.uid,
+      adminEmail: ADMIN_EMAIL,
+      action: "USER_PASSWORD_CHANGED",
+      targetUserId: uid,
+      details: `Admin updated password for ${uid}`,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return { success: true };
+  }
+
+  if (action === "SET_BALANCES") {
+    const dep = Math.max(0, Number(depositBalance || 0));
+    const win = Math.max(0, Number(winningBalance || 0));
+    const bon = Math.max(0, Number(bonusBalance || 0));
+    await userRef.update({
+      depositBalance: dep,
+      winningBalance: win,
+      bonusBalance: bon,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    await db.collection("transactions").add({
+      userId: uid,
+      type: "ADMIN_ADJUSTMENT",
+      walletBucket: "DEPOSIT",
+      amount: dep + win + bon,
+      tdsAmount: 0,
+      netAmount: dep + win + bon,
+      referenceId: `BAL-${Date.now().toString().slice(-6)}`,
+      description: reason || `Admin set balances (Dep ₹${dep}, Win ₹${win}, Bon ₹${bon})`,
+      status: "COMPLETED",
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    await db.collection("audit_logs").add({
+      adminId: request.auth.uid,
+      adminEmail: ADMIN_EMAIL,
+      action: "USER_BALANCES_SET",
+      targetUserId: uid,
+      details: `Set Dep=₹${dep}, Win=₹${win}, Bon=₹${bon} | ${reason || ""}`,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return { success: true };
+  }
+
+  if (action === "CREDIT_BONUS") {
+    const amt = Number(bonusAmount || 0);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      throw new HttpsError("invalid-argument", "Bonus amount must be positive.");
+    }
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(userRef);
+      if (!snap.exists) throw new HttpsError("not-found", "User not found.");
+      const curBonus = Number(snap.data().bonusBalance || 0);
+      tx.update(userRef, {
+        bonusBalance: curBonus + amt,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      tx.set(db.collection("transactions").doc(), {
+        userId: uid,
+        type: "ADMIN_BONUS",
+        walletBucket: "BONUS",
+        amount: amt,
+        tdsAmount: 0,
+        netAmount: amt,
+        referenceId: `BON-${Date.now().toString().slice(-6)}`,
+        description: reason || "Special Admin Bonus Cash",
+        status: "COMPLETED",
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      tx.set(db.collection("audit_logs").doc(), {
+        adminId: request.auth.uid,
+        adminEmail: ADMIN_EMAIL,
+        action: "ADMIN_BONUS_CREDITED",
+        targetUserId: uid,
+        details: `Credited ₹${amt} bonus | ${reason || "Admin bonus"}`,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    });
+    return { success: true };
+  }
+
+  if (action === "DELETE_USER") {
+    const snap = await userRef.get();
+    const uData = snap.exists ? snap.data() : {};
+    if (uData.email && uData.email.toLowerCase() === ADMIN_EMAIL) {
+      throw new HttpsError("failed-precondition", "Cannot delete primary admin account.");
+    }
+    if (uData.phone) {
+      const cleanPhone = String(uData.phone).replace(/\D/g, "").slice(-10);
+      if (/^[6-9][0-9]{9}$/.test(cleanPhone)) {
+        await db.collection("phone_index").doc(cleanPhone).delete().catch(() => {});
+      }
+    }
+    if (uData.referralCode) {
+      await db.collection("referral_codes").doc(uData.referralCode).delete().catch(() => {});
+    }
+    await userRef.delete().catch(() => {});
+    await adminAuth.deleteUser(uid).catch(() => {});
+    await db.collection("audit_logs").add({
+      adminId: request.auth.uid,
+      adminEmail: ADMIN_EMAIL,
+      action: "USER_DELETED",
+      targetUserId: uid,
+      details: `Deleted user ${uData.email || uid}`,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return { success: true };
+  }
+
+  throw new HttpsError("invalid-argument", "Unsupported action.");
 });

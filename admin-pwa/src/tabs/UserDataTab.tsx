@@ -1,0 +1,326 @@
+import { useState } from "react";
+import { Gift, KeyRound, ShieldBan, Trash2, Wallet } from "lucide-react";
+import { UserProfile, formatInr, formatTs } from "../types";
+import {
+  adminBlockUser,
+  adminChangeUserPassword,
+  adminDeleteUser,
+  adminGrantBonus,
+  adminSetUserBalances
+} from "../services/adminFirestore";
+
+interface Props {
+  users: UserProfile[];
+  notify: (msg: string, isError?: boolean) => void;
+}
+
+export function UserDataTab({ users, notify }: Props) {
+  const [search, setSearch] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const [balTarget, setBalTarget] = useState<UserProfile | null>(null);
+  const [depVal, setDepVal] = useState("0");
+  const [winVal, setWinVal] = useState("0");
+  const [bonVal, setBonVal] = useState("0");
+  const [balReason, setBalReason] = useState("");
+
+  const [bonusTarget, setBonusTarget] = useState<UserProfile | null>(null);
+  const [bonusAmt, setBonusAmt] = useState("100");
+  const [bonusNote, setBonusNote] = useState("Special Admin Bonus");
+
+  const [passTarget, setPassTarget] = useState<UserProfile | null>(null);
+  const [newPass, setNewPass] = useState("");
+
+  const [deleteTarget, setDeleteTarget] = useState<UserProfile | null>(null);
+
+  const filtered = users.filter(
+    (u) =>
+      !search.trim() ||
+      u.name.toLowerCase().includes(search.toLowerCase()) ||
+      u.email.toLowerCase().includes(search.toLowerCase()) ||
+      u.phone.toLowerCase().includes(search.toLowerCase()) ||
+      u.referralCode.toLowerCase().includes(search.toLowerCase())
+  );
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-bold text-white">User Data &amp; Account Controls ({users.length})</h2>
+      </div>
+
+      <input
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder="Search players by name, email, phone, or referral code..."
+        className="w-full rounded-xl border border-slate-700 bg-slatecard px-3.5 py-2.5 text-sm text-white outline-none focus:border-amber-500"
+      />
+
+      <div className="space-y-3">
+        {filtered.map((u) => {
+          const uid = u.userId || u.id;
+          const isBanned = u.accountStatus === "BANNED";
+          return (
+            <div key={uid} className="rounded-2xl border border-slate-800 bg-slatecard p-4 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="font-bold text-white text-base">{u.name}</div>
+                  <div className="text-xs text-slate-300">
+                    {u.email} &bull; {u.phone || "No phone"}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">
+                    Ref Code: <span className="text-sky-300 font-semibold">{u.referralCode}</span>
+                    {u.savedUpiId ? ` • UPI: ${u.savedUpiId}` : ""}
+                    {u.savedBankAccount ? ` • Bank: ${u.savedBankAccount} (${u.savedBankIfsc || ""})` : ""}
+                    {" • "}Joined {formatTs(u.createdAt)}
+                  </div>
+                </div>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                    isBanned ? "bg-red-500/20 text-red-300 border border-red-500/40" : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                  }`}
+                >
+                  {u.accountStatus}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 rounded-xl border border-slate-800 bg-obsidian-deep p-2.5 text-xs">
+                <div>
+                  <div className="text-slate-400">Deposit</div>
+                  <div className="font-bold tabular-nums text-white">{formatInr(u.depositBalance)}</div>
+                </div>
+                <div>
+                  <div className="text-slate-400">Winning</div>
+                  <div className="font-bold tabular-nums text-emerald-300">{formatInr(u.winningBalance)}</div>
+                </div>
+                <div>
+                  <div className="text-slate-400">Bonus</div>
+                  <div className="font-bold tabular-nums text-amber-300">{formatInr(u.bonusBalance)}</div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => {
+                    setBonusTarget(u);
+                    setBonusAmt("100");
+                    setBonusNote("Special Admin Bonus");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-3 py-1.5 text-xs font-bold text-emerald-300"
+                >
+                  <Gift className="h-3.5 w-3.5" /> Grant Bonus
+                </button>
+                <button
+                  onClick={() => {
+                    setBalTarget(u);
+                    setDepVal(String(Math.round(u.depositBalance || 0)));
+                    setWinVal(String(Math.round(u.winningBalance || 0)));
+                    setBonVal(String(Math.round(u.bonusBalance || 0)));
+                    setBalReason("");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl bg-sky-500/15 border border-sky-500/40 px-3 py-1.5 text-xs font-bold text-sky-300"
+                >
+                  <Wallet className="h-3.5 w-3.5" /> Edit Balances
+                </button>
+                <button
+                  onClick={() => {
+                    setPassTarget(u);
+                    setNewPass("");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-amber-400" /> Password
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await adminBlockUser(uid, !isBanned);
+                      notify(isBanned ? "User unblocked." : "User blocked.");
+                    } catch (err) {
+                      notify((err as Error).message, true);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold ${
+                    isBanned
+                      ? "bg-emerald-500 text-slate-950"
+                      : "bg-amber-500/15 text-amber-300 border border-amber-500/40"
+                  }`}
+                >
+                  <ShieldBan className="h-3.5 w-3.5" /> {isBanned ? "Unblock" : "Block"}
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() => setDeleteTarget(u)}
+                  className="inline-flex items-center gap-1 rounded-xl bg-red-500/15 border border-red-500/40 px-3 py-1.5 text-xs font-bold text-red-300"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Delete
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Edit Balances Modal */}
+      {balTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slatecard p-5 space-y-3">
+            <h3 className="text-base font-bold text-white">Set Balances: {balTarget.name}</h3>
+            <div className="grid grid-cols-3 gap-2">
+              <label className="text-xs text-slate-400">
+                Deposit ₹
+                <input type="number" value={depVal} onChange={(e) => setDepVal(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
+              </label>
+              <label className="text-xs text-slate-400">
+                Winning ₹
+                <input type="number" value={winVal} onChange={(e) => setWinVal(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
+              </label>
+              <label className="text-xs text-slate-400">
+                Bonus ₹
+                <input type="number" value={bonVal} onChange={(e) => setBonVal(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
+              </label>
+            </div>
+            <input
+              value={balReason}
+              onChange={(e) => setBalReason(e.target.value)}
+              placeholder="Audit reason (optional)"
+              className="w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white"
+            />
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setBalTarget(null)} className="rounded-xl px-4 py-2 text-sm text-slate-300">Cancel</button>
+              <button
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await adminSetUserBalances(
+                      balTarget.userId || balTarget.id,
+                      Number(depVal) || 0,
+                      Number(winVal) || 0,
+                      Number(bonVal) || 0,
+                      balReason
+                    );
+                    setBalTarget(null);
+                    notify("Balances updated.");
+                  } catch (err) {
+                    notify((err as Error).message, true);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="rounded-xl bg-sky-500 px-4 py-2 text-sm font-bold text-slate-950"
+              >
+                Save Balances
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Grant Bonus Modal */}
+      {bonusTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slatecard p-5 space-y-3">
+            <h3 className="text-base font-bold text-white">Grant Bonus: {bonusTarget.name}</h3>
+            <input type="number" value={bonusAmt} onChange={(e) => setBonusAmt(e.target.value)} placeholder="Bonus Amount INR" className="w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
+            <input value={bonusNote} onChange={(e) => setBonusNote(e.target.value)} placeholder="Bonus Description" className="w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setBonusTarget(null)} className="rounded-xl px-4 py-2 text-sm text-slate-300">Cancel</button>
+              <button
+                disabled={busy || Number(bonusAmt) <= 0}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await adminGrantBonus(bonusTarget.userId || bonusTarget.id, Number(bonusAmt), bonusNote);
+                    setBonusTarget(null);
+                    notify("Bonus credited.");
+                  } catch (err) {
+                    notify((err as Error).message, true);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950"
+              >
+                Credit Bonus
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Change Password Modal */}
+      {passTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slatecard p-5 space-y-3">
+            <h3 className="text-base font-bold text-white">Change Password: {passTarget.email}</h3>
+            <input
+              type="text"
+              value={newPass}
+              onChange={(e) => setNewPass(e.target.value)}
+              placeholder="New password (min 8 chars)"
+              className="w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white"
+            />
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setPassTarget(null)} className="rounded-xl px-4 py-2 text-sm text-slate-300">Cancel</button>
+              <button
+                disabled={busy || newPass.length < 8}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await adminChangeUserPassword(passTarget.userId || passTarget.id, newPass);
+                    setPassTarget(null);
+                    notify("Password updated.");
+                  } catch (err) {
+                    notify((err as Error).message, true);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="rounded-xl bg-amber-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-40"
+              >
+                Update Password
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete User Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-red-500/50 bg-slatecard p-5 space-y-3">
+            <h3 className="text-base font-bold text-red-300">Delete Account Permanently?</h3>
+            <p className="text-xs text-slate-300">
+              This will permanently remove <strong>{deleteTarget.name}</strong> ({deleteTarget.email}) from Firebase Auth and Firestore.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setDeleteTarget(null)} className="rounded-xl px-4 py-2 text-sm text-slate-300">Cancel</button>
+              <button
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await adminDeleteUser(deleteTarget.userId || deleteTarget.id);
+                    setDeleteTarget(null);
+                    notify("User account deleted.");
+                  } catch (err) {
+                    notify((err as Error).message, true);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="rounded-xl bg-red-500 px-4 py-2 text-sm font-bold text-white"
+              >
+                Confirm Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

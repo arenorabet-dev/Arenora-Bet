@@ -6,7 +6,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -44,6 +55,7 @@ import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -65,6 +77,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalTextToolbar
@@ -74,6 +91,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -97,12 +115,12 @@ import com.example.ui.screens.AdminScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BannedAccountScreen
 import com.example.ui.screens.DashboardScreen
-import com.example.ui.screens.EmailVerificationGateScreen
 import com.example.ui.screens.GamesScreen
 import com.example.ui.screens.OnboardingGateScreen
 import com.example.ui.screens.ProfileComplianceScreen
 import com.example.ui.screens.SupportScreen
 import com.example.ui.screens.WalletScreen
+import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.ArenoraBetTheme
 import com.example.ui.theme.CrimsonAlert
@@ -112,9 +130,12 @@ import com.example.ui.theme.EmeraldWin
 import com.example.ui.theme.GoldHighlight
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianDeep
+import com.example.ui.theme.SkyInfo
 import com.example.ui.theme.SlateBorder
+import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.TabularNumberStyle
+import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.google.firebase.Firebase
@@ -172,7 +193,12 @@ fun AppContent(initialReferralCode: String = "") {
         initialValue = Firebase.auth.currentUser
     )
     var authBanner by remember { mutableStateOf<ToastBanner?>(null) }
-    var verifiedTick by remember { mutableStateOf(0) }
+    var showSplash by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        delay(1250L)
+        showSplash = false
+    }
 
     LaunchedEffect(authBanner?.id) {
         if (authBanner != null) {
@@ -187,7 +213,6 @@ fun AppContent(initialReferralCode: String = "") {
             .background(ObsidianBg)
     ) {
         val user = currentUser
-        val emailVerified = remember(user, verifiedTick) { user?.isEmailVerified == true }
         if (user == null) {
             Scaffold(
                 containerColor = ObsidianBg,
@@ -213,38 +238,164 @@ fun AppContent(initialReferralCode: String = "") {
                     .statusBarsPadding()
                     .padding(top = 6.dp)
             )
-        } else if (!emailVerified) {
-            Scaffold(
-                containerColor = ObsidianBg,
-                contentWindowInsets = WindowInsets.navigationBars
-            ) { innerPadding ->
-                EmailVerificationGateScreen(
-                    email = user.email ?: "",
-                    onVerified = { verifiedTick++ },
-                    onSignOut = { signOutEmailAuth() },
-                    onFeedback = { msg, isErr -> authBanner = ToastBanner(message = msg, isError = isErr) },
-                    modifier = Modifier
-                        .padding(innerPadding)
-                        .statusBarsPadding()
-                )
-            }
-
-            ArenoraToastOverlay(
-                toast = authBanner,
-                onDismiss = { authBanner = null },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 6.dp)
-            )
         } else {
-            key(user.uid, verifiedTick) {
+            key(user.uid) {
                 AuthenticatedArenoraHost(
                     firebaseUser = user,
                     initialReferralCode = initialReferralCode,
                     onSignOut = { signOutEmailAuth() }
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = showSplash,
+            enter = fadeIn(),
+            exit = fadeOut(animationSpec = tween(360))
+        ) {
+            ArenoraSplashScreen()
+        }
+    }
+}
+
+@Composable
+private fun ArenoraSplashScreen() {
+    val infinite = rememberInfiniteTransition(label = "splash")
+    val pulse by infinite.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.04f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "crest_pulse"
+    )
+    val glowAlpha by infinite.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.55f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "glow_alpha"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(ObsidianDeep, ObsidianBg, Color(0xFF0C121D))
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val step = 52.dp.toPx()
+            var x = 0f
+            while (x < size.width) {
+                drawLine(
+                    color = SlateBorder.copy(alpha = 0.16f),
+                    start = Offset(x, 0f),
+                    end = Offset(x, size.height),
+                    strokeWidth = 1f
+                )
+                x += step
+            }
+            var y = 0f
+            while (y < size.height) {
+                drawLine(
+                    color = SlateBorder.copy(alpha = 0.14f),
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = 1f
+                )
+                y += step
+            }
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(AmberGold.copy(alpha = glowAlpha * 0.42f), Color.Transparent),
+                    center = center,
+                    radius = size.minDimension * 0.48f
+                ),
+                radius = size.minDimension * 0.48f,
+                center = center
+            )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 32.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = SlateCard,
+                border = BorderStroke(2.dp, AmberGold.copy(alpha = 0.7f)),
+                shadowElevation = 18.dp,
+                modifier = Modifier
+                    .size(128.dp)
+                    .scale(pulse)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.arenora_icon),
+                    contentDescription = "Arenora Bet Emblem",
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .padding(4.dp)
+                )
+            }
+            Spacer(Modifier.height(22.dp))
+            Text(
+                text = "ARENORA BET",
+                style = MaterialTheme.typography.headlineLarge.copy(
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 2.4.sp
+                ),
+                color = GoldHighlight
+            )
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                shape = CircleShape,
+                color = SlateSurface,
+                border = BorderStroke(1.dp, SlateBorder)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .background(EmeraldWin, CircleShape)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "PRO ESPORTS & REAL INR ARENA",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        ),
+                        color = TextPrimary
+                    )
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+            LinearProgressIndicator(
+                color = AmberGold,
+                trackColor = SlateCard,
+                strokeCap = StrokeCap.Round,
+                modifier = Modifier
+                    .width(180.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "Initializing encrypted wallet & live lobbies...",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted
+            )
         }
     }
 }
@@ -257,10 +408,9 @@ private fun AuthenticatedArenoraHost(
 ) {
     val uid = firebaseUser.uid
     val email = firebaseUser.email ?: ""
-    val isEmailVerified = firebaseUser.isEmailVerified
 
     val viewModel: ArenoraViewModel = viewModel(
-        key = "${uid}_$isEmailVerified",
+        key = uid,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -271,8 +421,7 @@ private fun AuthenticatedArenoraHost(
                 ArenoraViewModel(
                     repository = ArenoraFirestoreRepository(db, Firebase.auth),
                     currentUserId = uid,
-                    currentUserEmail = email,
-                    isEmailVerified = isEmailVerified
+                    currentUserEmail = email
                 )
             }
         }
@@ -450,7 +599,7 @@ private fun ArenoraMainShell(
                             selectedGameMode = selectedGameMode,
                             selectedWalletMode = selectedWalletMode,
                             viewModel = viewModel,
-                            modifier = Modifier.widthIn(max = 840.dp)
+                            modifier = Modifier.widthIn(max = 880.dp)
                         )
                     }
                 }
@@ -532,7 +681,9 @@ private fun ArenoraTopHeader(
                 Image(
                     painter = painterResource(id = R.drawable.arenora_icon),
                     contentDescription = "Arenora Bet",
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
                 )
                 Spacer(Modifier.width(10.dp))
                 Column {
@@ -542,7 +693,7 @@ private fun ArenoraTopHeader(
                         color = GoldHighlight
                     )
                     Text(
-                        text = if (isAdmin) "ADMIN AUTHORIZED" else "REAL INR ARENA",
+                        text = if (isAdmin) "ADMIN CONSOLE • VERIFIED" else "PRO ESPORTS & REAL INR",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isAdmin) EmeraldHighlight else TextSecondary
                     )

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,9 +10,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Numbers
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -29,6 +32,7 @@ import com.example.data.UserProfile
 import com.example.ui.ArenoraViewModel
 import com.example.ui.GameModeTab
 import com.example.ui.screens.games.BigSmallView
+import com.example.ui.screens.games.ColorPredictionView
 import com.example.ui.screens.games.FreeFireView
 import com.example.ui.screens.games.NumberDrawView
 import com.example.ui.theme.AmberGold
@@ -45,11 +49,13 @@ fun GamesScreen(
 ) {
     val appConfig by viewModel.appConfig.collectAsStateWithLifecycle()
     val bigSmallEnabled = appConfig?.bigSmallEnabled ?: true
+    val colorPredictionEnabled = appConfig?.colorPredictionEnabled ?: true
     val numberDrawEnabled = appConfig?.numberDrawEnabled ?: true
 
     val availableTabs = buildList {
         add(GameModeTab.FREE_FIRE)
         if (bigSmallEnabled) add(GameModeTab.BIG_SMALL)
+        if (colorPredictionEnabled) add(GameModeTab.COLOR_PREDICTION)
         if (numberDrawEnabled) add(GameModeTab.NUMBER_DRAW)
     }
 
@@ -60,6 +66,7 @@ fun GamesScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -68,6 +75,7 @@ fun GamesScreen(
                     val icon = when (tab) {
                         GameModeTab.FREE_FIRE -> Icons.Default.SportsEsports
                         GameModeTab.BIG_SMALL -> Icons.Default.Casino
+                        GameModeTab.COLOR_PREDICTION -> Icons.Default.Palette
                         GameModeTab.NUMBER_DRAW -> Icons.Default.Numbers
                     }
                     FilterChip(
@@ -85,7 +93,8 @@ fun GamesScreen(
                                 text = tab.label,
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
-                                )
+                                ),
+                                maxLines = 1
                             )
                         },
                         modifier = Modifier.testTag("game_tab_${tab.name.lowercase()}"),
@@ -106,6 +115,7 @@ fun GamesScreen(
         when (activeMode) {
             GameModeTab.FREE_FIRE -> FreeFireView(user = user, viewModel = viewModel)
             GameModeTab.BIG_SMALL -> BigSmallView(user = user, viewModel = viewModel)
+            GameModeTab.COLOR_PREDICTION -> ColorPredictionView(user = user, viewModel = viewModel)
             GameModeTab.NUMBER_DRAW -> NumberDrawView(user = user, viewModel = viewModel)
         }
     }

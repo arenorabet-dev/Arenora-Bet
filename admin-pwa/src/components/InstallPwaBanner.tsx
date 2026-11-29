@@ -88,10 +88,10 @@ export function InstallPwaBanner() {
 
   if (isIosSafari) {
     return (
-      <div className="mb-3 rounded-2xl border border-purple-500/40 bg-purple-950/40 px-4 py-3 text-sm">
+      <div className="mb-3 rounded-2xl border border-sky-500/40 bg-sky-950/40 px-4 py-3 text-sm">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Smartphone className="h-4 w-4 text-purple-300 shrink-0" />
+            <Smartphone className="h-4 w-4 text-sky-300 shrink-0" />
             <span className="text-slate-200">
               iPhone / iPad: Install <strong>Arenora Admin</strong> on Home Screen
             </span>
@@ -99,7 +99,7 @@ export function InstallPwaBanner() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => setShowIosGuide((v) => !v)}
-              className="rounded-xl bg-purple-500 px-3 py-1.5 text-xs font-bold text-white"
+              className="rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-bold text-slate-950"
             >
               {showIosGuide ? "Hide" : "How to Install"}
             </button>

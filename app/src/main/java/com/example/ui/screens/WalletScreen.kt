@@ -18,13 +18,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CurrencyBitcoin
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -43,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,9 +58,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.PromoCode
 import com.example.data.UserProfile
 import com.example.ui.ArenoraViewModel
-import com.example.ui.MainTab
 import com.example.ui.WalletModeTab
 import com.example.ui.components.CopyableChip
 import com.example.ui.components.InfoNoticeBanner
@@ -78,14 +80,15 @@ import com.example.ui.theme.EmeraldHighlight
 import com.example.ui.theme.EmeraldWin
 import com.example.ui.theme.GoldHighlight
 import com.example.ui.theme.ObsidianDeep
-import com.example.ui.theme.RoyalPurpleBright
-import com.example.ui.theme.RoyalPurpleContainer
+import com.example.ui.theme.SkyContainer
+import com.example.ui.theme.SkyHighlight
 import com.example.ui.theme.SkyInfo
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.TabularNumberStyle
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -102,7 +105,9 @@ fun WalletScreen(
     val deposits by viewModel.userDeposits.collectAsStateWithLifecycle()
     val withdrawals by viewModel.userWithdrawals.collectAsStateWithLifecycle()
     val transactions by viewModel.userTransactions.collectAsStateWithLifecycle()
+    val promoCodes by viewModel.promoCodes.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
 
     val minDep = appConfig?.minDeposit ?: 50.0
     val maxDep = appConfig?.maxDeposit ?: 50000.0
@@ -119,6 +124,10 @@ fun WalletScreen(
     var utrInput by remember { mutableStateOf("") }
     var cryptoSentAmountInput by remember { mutableStateOf("") }
     var receiptBase64 by remember { mutableStateOf("") }
+    var promoInput by remember { mutableStateOf("") }
+    var appliedPromo by remember { mutableStateOf<PromoCode?>(null) }
+    var promoError by remember { mutableStateOf<String?>(null) }
+    val activePromos = remember(promoCodes) { promoCodes.filter { it.active && it.usedCount < it.maxUses } }
 
     var payoutMethod by remember { mutableStateOf("UPI") }
     var wdAmountInput by remember { mutableStateOf("500") }
@@ -206,12 +215,12 @@ fun WalletScreen(
                         }
                         val isCrypto = depositMethod == "CRYPTO"
 
-                        ObsidianCard(borderColor = (if (isCrypto) RoyalPurpleBright else EmeraldWin).copy(alpha = 0.5f)) {
+                        ObsidianCard(borderColor = (if (isCrypto) SkyHighlight else EmeraldWin).copy(alpha = 0.5f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = if (isCrypto) Icons.Default.CurrencyBitcoin else Icons.Default.QrCode2,
                                     contentDescription = null,
-                                    tint = if (isCrypto) RoyalPurpleBright else AmberGold
+                                    tint = if (isCrypto) SkyHighlight else AmberGold
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
@@ -246,7 +255,7 @@ fun WalletScreen(
                                     label = { Text("Crypto (USDT)") },
                                     modifier = Modifier.testTag("dep_method_crypto"),
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = RoyalPurpleBright,
+                                        selectedContainerColor = SkyInfo,
                                         selectedLabelColor = ObsidianDeep,
                                         containerColor = SlateElevated,
                                         labelColor = TextSecondary
@@ -270,7 +279,7 @@ fun WalletScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        StatusPill(adminCryptoNetwork, RoyalPurpleBright, RoyalPurpleContainer)
+                                        StatusPill(adminCryptoNetwork, SkyHighlight, SkyContainer)
                                         Text(
                                             text = "1 USDT ≈ ${formatInr(cryptoInrRate, true)}",
                                             style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold, color = GoldHighlight)
@@ -336,6 +345,38 @@ fun WalletScreen(
                                         modifier = Modifier.fillMaxWidth().testTag("deposit_utr_input")
                                     )
                                     Spacer(Modifier.height(10.dp))
+                                    PromoCodeDepositBox(
+                                        depositAmount = amtDouble,
+                                        promoInput = promoInput,
+                                        onPromoInputChange = {
+                                            promoInput = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(20)
+                                            promoError = null
+                                        },
+                                        appliedPromo = appliedPromo,
+                                        promoError = promoError,
+                                        activePromos = activePromos,
+                                        onApplyCode = { codeToTest ->
+                                            promoInput = codeToTest
+                                            scope.launch {
+                                                viewModel.validatePromoCode(codeToTest, amtDouble)
+                                                    .onSuccess {
+                                                        appliedPromo = it
+                                                        promoError = null
+                                                        viewModel.showToast("Promo ${it.code} applied (+${formatInr(it.computeBonusForDeposit(amtDouble))} Bonus)!")
+                                                    }
+                                                    .onFailure { err ->
+                                                        appliedPromo = null
+                                                        promoError = err.localizedMessage ?: "Invalid promo code"
+                                                    }
+                                            }
+                                        },
+                                        onClearPromo = {
+                                            promoInput = ""
+                                            appliedPromo = null
+                                            promoError = null
+                                        }
+                                    )
+                                    Spacer(Modifier.height(10.dp))
                                     OutlinedButton(
                                         onClick = {
                                             pickReceiptLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -361,14 +402,17 @@ fun WalletScreen(
                                                 maxDep = maxDep,
                                                 paymentMethod = "CRYPTO",
                                                 cryptoNetwork = adminCryptoNetwork,
-                                                cryptoAmount = cryptoSentAmountInput.ifBlank { estUsdt }
+                                                cryptoAmount = cryptoSentAmountInput.ifBlank { estUsdt },
+                                                promoCode = appliedPromo?.code ?: ""
                                             )
                                             utrInput = ""
                                             receiptBase64 = ""
+                                            appliedPromo = null
+                                            promoInput = ""
                                         },
                                         enabled = !isBusy && amtDouble >= minDep && utrInput.trim().length >= 8,
                                         modifier = Modifier.fillMaxWidth().height(50.dp).testTag("submit_deposit_btn"),
-                                        colors = ButtonDefaults.buttonColors(containerColor = RoyalPurpleBright, contentColor = ObsidianDeep)
+                                        colors = ButtonDefaults.buttonColors(containerColor = SkyInfo, contentColor = ObsidianDeep)
                                     ) {
                                         Icon(Icons.Default.UploadFile, contentDescription = null)
                                         Spacer(Modifier.width(8.dp))
@@ -458,6 +502,40 @@ fun WalletScreen(
                                         modifier = Modifier.fillMaxWidth().testTag("deposit_utr_input")
                                     )
 
+                                    val amtDouble = depAmountInput.toDoubleOrNull() ?: 0.0
+                                    Spacer(Modifier.height(10.dp))
+                                    PromoCodeDepositBox(
+                                        depositAmount = amtDouble,
+                                        promoInput = promoInput,
+                                        onPromoInputChange = {
+                                            promoInput = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(20)
+                                            promoError = null
+                                        },
+                                        appliedPromo = appliedPromo,
+                                        promoError = promoError,
+                                        activePromos = activePromos,
+                                        onApplyCode = { codeToTest ->
+                                            promoInput = codeToTest
+                                            scope.launch {
+                                                viewModel.validatePromoCode(codeToTest, amtDouble)
+                                                    .onSuccess {
+                                                        appliedPromo = it
+                                                        promoError = null
+                                                        viewModel.showToast("Promo ${it.code} applied (+${formatInr(it.computeBonusForDeposit(amtDouble))} Bonus)!")
+                                                    }
+                                                    .onFailure { err ->
+                                                        appliedPromo = null
+                                                        promoError = err.localizedMessage ?: "Invalid promo code"
+                                                    }
+                                            }
+                                        },
+                                        onClearPromo = {
+                                            promoInput = ""
+                                            appliedPromo = null
+                                            promoError = null
+                                        }
+                                    )
+
                                     Spacer(Modifier.height(10.dp))
                                     OutlinedButton(
                                         onClick = {
@@ -473,7 +551,6 @@ fun WalletScreen(
                                     }
 
                                     Spacer(Modifier.height(14.dp))
-                                    val amtDouble = depAmountInput.toDoubleOrNull() ?: 0.0
                                     Button(
                                         onClick = {
                                             textToolbar.hide()
@@ -486,10 +563,13 @@ fun WalletScreen(
                                                 userName = user.name,
                                                 minDep = minDep,
                                                 maxDep = maxDep,
-                                                paymentMethod = "UPI"
+                                                paymentMethod = "UPI",
+                                                promoCode = appliedPromo?.code ?: ""
                                             )
                                             utrInput = ""
                                             receiptBase64 = ""
+                                            appliedPromo = null
+                                            promoInput = ""
                                         },
                                         enabled = !isBusy && amtDouble >= minDep && utrInput.trim().length >= 8,
                                         modifier = Modifier.fillMaxWidth().height(50.dp).testTag("submit_deposit_btn"),
@@ -517,7 +597,10 @@ fun WalletScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("${formatInr(dep.amount)} ($methodTag) • ${dep.utrNumber.take(22)}", style = MaterialTheme.typography.titleSmall)
                                         if (dep.cryptoAmount.isNotBlank()) {
-                                            Text("${dep.cryptoNetwork}: ${dep.cryptoAmount}", style = MaterialTheme.typography.labelSmall, color = RoyalPurpleBright)
+                                            Text("${dep.cryptoNetwork}: ${dep.cryptoAmount}", style = MaterialTheme.typography.labelSmall, color = SkyHighlight)
+                                        }
+                                        if (dep.promoCode.isNotBlank() && dep.promoBonusAmount > 0.0) {
+                                            Text("Promo ${dep.promoCode}: +${formatInr(dep.promoBonusAmount)} Bonus Cash", style = MaterialTheme.typography.labelSmall, color = GoldHighlight)
                                         }
                                         Text(formatFirestoreTimestamp(dep.createdAt), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                         if (dep.adminRemark.isNotBlank()) {
@@ -545,169 +628,145 @@ fun WalletScreen(
 
                 WalletModeTab.WITHDRAW -> {
                     item {
-                        if (user.kycStatus != "VERIFIED") {
-                            ObsidianCard(borderColor = AmberGold.copy(alpha = 0.6f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Lock, contentDescription = null, tint = AmberGold)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("KYC Required for Withdrawals", style = MaterialTheme.typography.titleMedium, color = GoldHighlight)
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "Current KYC status: ${user.kycStatus}. Submit your PAN & Govt ID in Profile so Admin can verify your account before payouts.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = TextSecondary
+                        val gross = wdAmountInput.toDoubleOrNull() ?: 0.0
+                        val tds = gross * 0.30
+                        val net = (gross - tds).coerceAtLeast(0.0)
+
+                        ObsidianCard(borderColor = SkyInfo.copy(alpha = 0.5f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = if (payoutMethod == "CRYPTO") Icons.Default.CurrencyBitcoin else Icons.Default.AccountBalance,
+                                    contentDescription = null,
+                                    tint = if (payoutMethod == "CRYPTO") SkyHighlight else SkyInfo
                                 )
-                                Spacer(Modifier.height(12.dp))
-                                Button(
-                                    onClick = { viewModel.selectTab(MainTab.PROFILE) },
-                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("wd_goto_kyc_btn"),
-                                    colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = ObsidianDeep)
-                                ) {
-                                    Text("Complete KYC in Profile", fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Manual Bank / UPI / Crypto Payout", style = MaterialTheme.typography.titleLarge)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("UPI", "BANK", "CRYPTO").forEach { method ->
+                                    FilterChip(
+                                        selected = payoutMethod == method,
+                                        onClick = { payoutMethod = method },
+                                        label = { Text(method) },
+                                        modifier = Modifier.testTag("wd_method_${method.lowercase()}"),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = if (method == "CRYPTO") SkyInfo else AmberGold,
+                                            selectedLabelColor = ObsidianDeep,
+                                            containerColor = SlateElevated,
+                                            labelColor = TextSecondary
+                                        )
+                                    )
                                 }
                             }
-                        } else {
-                            val gross = wdAmountInput.toDoubleOrNull() ?: 0.0
-                            val tds = gross * 0.30
-                            val net = (gross - tds).coerceAtLeast(0.0)
 
-                            ObsidianCard(borderColor = SkyInfo.copy(alpha = 0.5f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = if (payoutMethod == "CRYPTO") Icons.Default.CurrencyBitcoin else Icons.Default.AccountBalance,
-                                        contentDescription = null,
-                                        tint = if (payoutMethod == "CRYPTO") RoyalPurpleBright else SkyInfo
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = wdAmountInput,
+                                onValueChange = { wdAmountInput = it.filter { ch -> ch.isDigit() }.take(6) },
+                                label = { Text("Withdraw Gross Amount (₹${minWd.toInt()} – ₹${maxWd.toInt()})") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("wd_amount_input")
+                            )
+
+                            Spacer(Modifier.height(10.dp))
+                            when (payoutMethod) {
+                                "UPI" -> {
+                                    OutlinedTextField(
+                                        value = wdUpiInput,
+                                        onValueChange = { wdUpiInput = it.take(100) },
+                                        label = { Text("Your Payout UPI ID") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("wd_upi_input")
                                     )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Manual Bank / UPI / Crypto Payout", style = MaterialTheme.typography.titleLarge)
                                 }
-                                Spacer(Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf("UPI", "BANK", "CRYPTO").forEach { method ->
-                                        FilterChip(
-                                            selected = payoutMethod == method,
-                                            onClick = { payoutMethod = method },
-                                            label = { Text(method) },
-                                            modifier = Modifier.testTag("wd_method_${method.lowercase()}"),
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = if (method == "CRYPTO") RoyalPurpleBright else AmberGold,
-                                                selectedLabelColor = ObsidianDeep,
-                                                containerColor = SlateElevated,
-                                                labelColor = TextSecondary
+                                "BANK" -> {
+                                    OutlinedTextField(
+                                        value = wdBankAccInput,
+                                        onValueChange = { wdBankAccInput = it.filter { ch -> ch.isDigit() }.take(24) },
+                                        label = { Text("Bank Account Number") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("wd_bank_acc_input")
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = wdBankIfscInput,
+                                        onValueChange = { wdBankIfscInput = it.uppercase().take(15) },
+                                        label = { Text("IFSC Code") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("wd_ifsc_input")
+                                    )
+                                }
+                                else -> {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf("USDT (TRC20)", "USDT (BEP20)", "TON").forEach { netOpt ->
+                                            FilterChip(
+                                                selected = wdCryptoNetwork == netOpt,
+                                                onClick = { wdCryptoNetwork = netOpt },
+                                                label = { Text(netOpt, style = MaterialTheme.typography.labelSmall) }
                                             )
-                                        )
-                                    }
-                                }
-
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedTextField(
-                                    value = wdAmountInput,
-                                    onValueChange = { wdAmountInput = it.filter { ch -> ch.isDigit() }.take(6) },
-                                    label = { Text("Withdraw Gross Amount (₹${minWd.toInt()} – ₹${maxWd.toInt()})") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth().testTag("wd_amount_input")
-                                )
-
-                                Spacer(Modifier.height(10.dp))
-                                when (payoutMethod) {
-                                    "UPI" -> {
-                                        OutlinedTextField(
-                                            value = wdUpiInput,
-                                            onValueChange = { wdUpiInput = it.take(100) },
-                                            label = { Text("Your Verified UPI ID") },
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth().testTag("wd_upi_input")
-                                        )
-                                    }
-                                    "BANK" -> {
-                                        OutlinedTextField(
-                                            value = wdBankAccInput,
-                                            onValueChange = { wdBankAccInput = it.filter { ch -> ch.isDigit() }.take(24) },
-                                            label = { Text("Bank Account Number") },
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth().testTag("wd_bank_acc_input")
-                                        )
-                                        Spacer(Modifier.height(8.dp))
-                                        OutlinedTextField(
-                                            value = wdBankIfscInput,
-                                            onValueChange = { wdBankIfscInput = it.uppercase().take(15) },
-                                            label = { Text("IFSC Code") },
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth().testTag("wd_ifsc_input")
-                                        )
-                                    }
-                                    else -> {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            listOf("USDT (TRC20)", "USDT (BEP20)", "TON").forEach { netOpt ->
-                                                FilterChip(
-                                                    selected = wdCryptoNetwork == netOpt,
-                                                    onClick = { wdCryptoNetwork = netOpt },
-                                                    label = { Text(netOpt, style = MaterialTheme.typography.labelSmall) }
-                                                )
-                                            }
-                                        }
-                                        Spacer(Modifier.height(6.dp))
-                                        OutlinedTextField(
-                                            value = wdCryptoAddress,
-                                            onValueChange = { wdCryptoAddress = it.take(140) },
-                                            label = { Text("Your $wdCryptoNetwork Receiving Address") },
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth().testTag("wd_crypto_addr_input")
-                                        )
-                                    }
-                                }
-
-                                Spacer(Modifier.height(12.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = SlateElevated,
-                                    border = BorderStroke(1.dp, SlateBorder)
-                                ) {
-                                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("Gross Withdrawal", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-                                            Text(formatInr(gross, true), style = TabularNumberStyle)
-                                        }
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("TDS (30% u/s 194BA)", color = CrimsonAlert, style = MaterialTheme.typography.bodySmall)
-                                            Text("-${formatInr(tds, true)}", style = TabularNumberStyle.copy(color = CrimsonAlert))
-                                        }
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("Net Payout to You", color = EmeraldHighlight, style = MaterialTheme.typography.titleSmall)
-                                            val cryptoEst = if (payoutMethod == "CRYPTO") {
-                                                " (~${String.format(Locale.US, "%.2f", net / cryptoInrRate)} USDT)"
-                                            } else ""
-                                            Text("${formatInr(net, true)}$cryptoEst", style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold, color = EmeraldHighlight))
                                         }
                                     }
+                                    Spacer(Modifier.height(6.dp))
+                                    OutlinedTextField(
+                                        value = wdCryptoAddress,
+                                        onValueChange = { wdCryptoAddress = it.take(140) },
+                                        label = { Text("Your $wdCryptoNetwork Receiving Address") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("wd_crypto_addr_input")
+                                    )
                                 }
+                            }
 
-                                Spacer(Modifier.height(14.dp))
-                                Button(
-                                    onClick = {
-                                        textToolbar.hide()
-                                        focusManager.clearFocus(force = true)
-                                        viewModel.submitWithdrawal(
-                                            grossAmount = gross,
-                                            payoutMethod = payoutMethod,
-                                            upiId = wdUpiInput,
-                                            bankAccount = wdBankAccInput,
-                                            bankIfsc = wdBankIfscInput,
-                                            minWithdraw = minWd,
-                                            maxWithdraw = maxWd,
-                                            cryptoNetwork = wdCryptoNetwork,
-                                            cryptoAddress = wdCryptoAddress
-                                        )
-                                    },
-                                    enabled = !isBusy && gross >= minWd && gross <= user.winningBalance,
-                                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("submit_withdraw_btn"),
-                                    colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = ObsidianDeep)
-                                ) {
-                                    Text("Request Manual Payout (${formatInr(net)})", fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(12.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SlateElevated,
+                                border = BorderStroke(1.dp, SlateBorder)
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Gross Withdrawal", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                                        Text(formatInr(gross, true), style = TabularNumberStyle)
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("TDS (30% u/s 194BA)", color = CrimsonAlert, style = MaterialTheme.typography.bodySmall)
+                                        Text("-${formatInr(tds, true)}", style = TabularNumberStyle.copy(color = CrimsonAlert))
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Net Payout to You", color = EmeraldHighlight, style = MaterialTheme.typography.titleSmall)
+                                        val cryptoEst = if (payoutMethod == "CRYPTO") {
+                                            " (~${String.format(Locale.US, "%.2f", net / cryptoInrRate)} USDT)"
+                                        } else ""
+                                        Text("${formatInr(net, true)}$cryptoEst", style = TabularNumberStyle.copy(fontWeight = FontWeight.Bold, color = EmeraldHighlight))
+                                    }
                                 }
+                            }
+
+                            Spacer(Modifier.height(14.dp))
+                            Button(
+                                onClick = {
+                                    textToolbar.hide()
+                                    focusManager.clearFocus(force = true)
+                                    viewModel.submitWithdrawal(
+                                        grossAmount = gross,
+                                        payoutMethod = payoutMethod,
+                                        upiId = wdUpiInput,
+                                        bankAccount = wdBankAccInput,
+                                        bankIfsc = wdBankIfscInput,
+                                        minWithdraw = minWd,
+                                        maxWithdraw = maxWd,
+                                        cryptoNetwork = wdCryptoNetwork,
+                                        cryptoAddress = wdCryptoAddress
+                                    )
+                                },
+                                enabled = !isBusy && gross >= minWd && gross <= user.winningBalance,
+                                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("submit_withdraw_btn"),
+                                colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = ObsidianDeep)
+                            ) {
+                                Text("Request Manual Payout (${formatInr(net)})", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -724,7 +783,7 @@ fun WalletScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("${wd.payoutMethod} • Net ${formatInr(wd.netPayoutAmount)} (Gross ${formatInr(wd.grossAmount)})", style = MaterialTheme.typography.titleSmall)
                                         if (wd.payoutMethod == "CRYPTO" && wd.cryptoAddress.isNotBlank()) {
-                                            Text("${wd.cryptoNetwork}: ${wd.cryptoAddress.take(26)}...", style = MaterialTheme.typography.labelSmall, color = RoyalPurpleBright)
+                                            Text("${wd.cryptoNetwork}: ${wd.cryptoAddress.take(26)}...", style = MaterialTheme.typography.labelSmall, color = SkyHighlight)
                                         }
                                         Text(formatFirestoreTimestamp(wd.createdAt), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                         if (wd.payoutUtr.isNotBlank()) {
@@ -776,7 +835,7 @@ fun WalletScreen(
                         item { InfoNoticeBanner("Your wallet ledger is empty.") }
                     } else {
                         items(transactions, key = { it.id }) { tx ->
-                            val isCredit = tx.type in listOf("DEPOSIT", "TOURNAMENT_WIN", "GAME_WIN", "WITHDRAWAL_REFUND", "REFERRAL_BONUS")
+                            val isCredit = tx.type in listOf("DEPOSIT", "TOURNAMENT_WIN", "GAME_WIN", "WITHDRAWAL_REFUND", "REFERRAL_BONUS", "ADMIN_BONUS", "PROMO_BONUS")
                             ObsidianCard {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -807,6 +866,93 @@ fun WalletScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PromoCodeDepositBox(
+    depositAmount: Double,
+    promoInput: String,
+    onPromoInputChange: (String) -> Unit,
+    appliedPromo: PromoCode?,
+    promoError: String?,
+    activePromos: List<PromoCode>,
+    onApplyCode: (String) -> Unit,
+    onClearPromo: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = SlateElevated.copy(alpha = 0.8f),
+        border = BorderStroke(1.dp, if (appliedPromo != null) EmeraldWin else SlateBorder)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.LocalOffer, contentDescription = null, tint = AmberGold, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Promo Code (Extra Bonus Cash)", style = MaterialTheme.typography.labelLarge, color = GoldHighlight)
+            }
+            if (activePromos.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(activePromos.take(5), key = { it.code }) { promo ->
+                        val label = if (promo.bonusType == "FLAT") "${promo.code} (+₹${promo.bonusValue.toInt()})"
+                        else "${promo.code} (+${promo.bonusValue.toInt()}%)"
+                        FilterChip(
+                            selected = appliedPromo?.code == promo.code,
+                            onClick = { onApplyCode(promo.code) },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = EmeraldWin,
+                                selectedLabelColor = ObsidianDeep,
+                                containerColor = SlateCard,
+                                labelColor = GoldHighlight
+                            )
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = promoInput,
+                    onValueChange = onPromoInputChange,
+                    label = { Text("Enter Promo Code") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("deposit_promo_input")
+                )
+                if (appliedPromo != null) {
+                    OutlinedButton(onClick = onClearPromo, modifier = Modifier.height(52.dp)) {
+                        Text("Clear", color = CrimsonAlert)
+                    }
+                } else {
+                    Button(
+                        onClick = { onApplyCode(promoInput) },
+                        enabled = promoInput.trim().length >= 3,
+                        modifier = Modifier.height(52.dp).testTag("deposit_promo_apply_btn"),
+                        colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = ObsidianDeep)
+                    ) {
+                        Text("Apply", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            appliedPromo?.let { promo ->
+                val bonus = promo.computeBonusForDeposit(depositAmount)
+                Text(
+                    text = if (bonus > 0.0) {
+                        "Applied ${promo.code}: +${formatInr(bonus)} Bonus Cash will credit on deposit approval."
+                    } else {
+                        "Code ${promo.code} requires minimum deposit ${formatInr(promo.minDeposit)}."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (bonus > 0.0) EmeraldHighlight else GoldHighlight
+                )
+            }
+            if (!promoError.isNullOrBlank()) {
+                Text(promoError, style = MaterialTheme.typography.bodySmall, color = CrimsonAlert)
             }
         }
     }

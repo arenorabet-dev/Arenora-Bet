@@ -84,7 +84,7 @@ fun SupportScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Deposit", "Withdrawal", "Tournament", "KYC").forEach { cat ->
+                    listOf("Deposit", "Withdrawal", "Games", "Promo").forEach { cat ->
                         FilterChip(
                             selected = category == cat,
                             onClick = { category = cat },

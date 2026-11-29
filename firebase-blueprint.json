@@ -8,11 +8,16 @@
         "activeUpiId": { "type": "string", "description": "Active Admin UPI ID for manual deposits." },
         "merchantName": { "type": "string", "description": "Merchant display name for UPI payments." },
         "upiQrImageBase64": { "type": "string", "description": "Optional base64 QR image uploaded by Admin." },
+        "cryptoEnabled": { "type": "boolean", "description": "Enable/disable Crypto USDT payments." },
+        "cryptoNetwork": { "type": "string" },
+        "cryptoWalletAddress": { "type": "string" },
+        "cryptoInrRate": { "type": "number" },
         "minDeposit": { "type": "number", "description": "Minimum deposit in INR." },
         "maxDeposit": { "type": "number", "description": "Maximum deposit in INR." },
         "minWithdraw": { "type": "number", "description": "Minimum withdrawal in INR." },
         "maxWithdraw": { "type": "number", "description": "Maximum withdrawal in INR." },
         "bigSmallEnabled": { "type": "boolean", "description": "Enable/disable Big/Small mini-game." },
+        "colorPredictionEnabled": { "type": "boolean", "description": "Enable/disable Color Prediction mini-game." },
         "numberDrawEnabled": { "type": "boolean", "description": "Enable/disable Number Draw mini-game." },
         "dailyBetLimit": { "type": "number", "description": "Maximum daily mini-game stake per round." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
@@ -21,19 +26,39 @@
     },
     "Announcement": {
       "title": "Announcement",
-      "description": "Platform announcement banner published by Admin.",
+      "description": "Offer or announcement banner published by Admin with optional artwork.",
       "type": "object",
       "properties": {
         "title": { "type": "string" },
         "message": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "bannerType": { "type": "string" },
         "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "message", "active", "createdAt"]
     },
+    "PromoCode": {
+      "title": "PromoCode",
+      "description": "Deposit bonus promo codes created by Admin.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "description": { "type": "string" },
+        "bonusType": { "type": "string", "enum": ["PERCENT", "FLAT"] },
+        "bonusValue": { "type": "number" },
+        "minDeposit": { "type": "number" },
+        "maxBonus": { "type": "number" },
+        "maxUses": { "type": "number" },
+        "usedCount": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "description", "bonusType", "bonusValue", "minDeposit", "maxBonus", "maxUses", "usedCount", "active", "createdAt"]
+    },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "User account, wallet balances, KYC, and compliance state.",
+      "description": "User account, wallet balances, and compliance state.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -43,10 +68,6 @@
         "role": { "type": "string", "enum": ["USER", "ADMIN"] },
         "accountStatus": { "type": "string", "enum": ["ACTIVE", "BANNED"] },
         "kycStatus": { "type": "string", "enum": ["UNVERIFIED", "PENDING", "VERIFIED", "REJECTED"] },
-        "kycPanNumber": { "type": "string" },
-        "kycGovIdNumber": { "type": "string" },
-        "kycDocSummary": { "type": "string" },
-        "kycImageBase64": { "type": "string" },
         "depositBalance": { "type": "number" },
         "winningBalance": { "type": "number" },
         "bonusBalance": { "type": "number" },
@@ -71,6 +92,7 @@
         "title": { "type": "string" },
         "mode": { "type": "string", "enum": ["SOLO", "DUO", "SQUAD"] },
         "mapName": { "type": "string" },
+        "bannerImageBase64": { "type": "string" },
         "entryFee": { "type": "number" },
         "prizePool": { "type": "number" },
         "perKillReward": { "type": "number" },
@@ -106,15 +128,20 @@
     },
     "DepositRequest": {
       "title": "DepositRequest",
-      "description": "Manual UPI QR/ID deposit submission with 12-digit UTR.",
+      "description": "Manual UPI or Crypto deposit submission with UTR/TxHash and optional promo code.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "userName": { "type": "string" },
         "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["UPI", "CRYPTO"] },
+        "cryptoNetwork": { "type": "string" },
+        "cryptoAmount": { "type": "string" },
         "utrNumber": { "type": "string" },
         "upiIdUsed": { "type": "string" },
         "screenshotBase64": { "type": "string" },
+        "promoCode": { "type": "string" },
+        "promoBonusAmount": { "type": "number" },
         "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
         "adminRemark": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -124,7 +151,7 @@
     },
     "WithdrawalRequest": {
       "title": "WithdrawalRequest",
-      "description": "Manual Bank/UPI withdrawal request with 30% TDS calculation.",
+      "description": "Manual Bank/UPI/Crypto withdrawal request with 30% TDS calculation.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -132,10 +159,12 @@
         "grossAmount": { "type": "number" },
         "tdsAmount": { "type": "number" },
         "netPayoutAmount": { "type": "number" },
-        "payoutMethod": { "type": "string", "enum": ["UPI", "BANK"] },
+        "payoutMethod": { "type": "string", "enum": ["UPI", "BANK", "CRYPTO"] },
         "upiId": { "type": "string" },
         "bankAccount": { "type": "string" },
         "bankIfsc": { "type": "string" },
+        "cryptoNetwork": { "type": "string" },
+        "cryptoAddress": { "type": "string" },
         "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
         "payoutUtr": { "type": "string" },
         "adminRemark": { "type": "string" },
@@ -157,24 +186,28 @@
         "netAmount": { "type": "number" },
         "referenceId": { "type": "string" },
         "description": { "type": "string" },
-        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "COMPLETED"] },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "COMPLETED", "REVOKED"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "type", "walletBucket", "amount", "tdsAmount", "netAmount", "referenceId", "description", "status", "createdAt"]
     },
     "GameRound": {
       "title": "GameRound",
-      "description": "Big/Small or Number Draw round configured and settled by Admin.",
+      "description": "Big/Small 3-min, Color Prediction 3-min, or Gali/Disawar round.",
       "type": "object",
       "properties": {
-        "gameType": { "type": "string", "enum": ["BIG_SMALL", "NUMBER_DRAW"] },
+        "gameType": { "type": "string", "enum": ["BIG_SMALL", "COLOR_PREDICTION", "NUMBER_DRAW"] },
+        "market": { "type": "string" },
         "title": { "type": "string" },
         "periodCode": { "type": "string" },
         "status": { "type": "string", "enum": ["OPEN", "CLOSED", "SETTLED"] },
+        "settlementMode": { "type": "string", "enum": ["MANUAL", "AUTO"] },
         "payoutMultiplier": { "type": "number" },
+        "singleNumberMultiplier": { "type": "number" },
         "winningOutcome": { "type": "string" },
         "minStake": { "type": "number" },
         "maxStake": { "type": "number" },
+        "endsAtMillis": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -182,12 +215,13 @@
     },
     "GameEntry": {
       "title": "GameEntry",
-      "description": "Player entry on a Big/Small or Number Draw round.",
+      "description": "Player entry on Big/Small, Color Prediction, or Gali/Disawar.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "roundId": { "type": "string" },
-        "gameType": { "type": "string", "enum": ["BIG_SMALL", "NUMBER_DRAW"] },
+        "gameType": { "type": "string", "enum": ["BIG_SMALL", "COLOR_PREDICTION", "NUMBER_DRAW"] },
+        "market": { "type": "string" },
         "selection": { "type": "string" },
         "stake": { "type": "number" },
         "potentialPayout": { "type": "number" },
@@ -252,7 +286,7 @@
     },
     "Referral": {
       "title": "Referral",
-      "description": "Tracks each referred user signup, verification, qualification, and INR reward payout.",
+      "description": "Tracks each referred user signup, qualification, and INR reward payout.",
       "type": "object",
       "properties": {
         "referrerId": { "type": "string" },
@@ -296,11 +330,15 @@
     },
     "/announcements/{announcementId}": {
       "schema": { "$ref": "#/entities/Announcement" },
-      "description": "Announcements published by Admin."
+      "description": "Offer and announcement banners published by Admin."
+    },
+    "/promo_codes/{code}": {
+      "schema": { "$ref": "#/entities/PromoCode" },
+      "description": "Deposit bonus promo codes created by Admin."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "User profiles, wallet balances, and KYC status."
+      "description": "User profiles and wallet balances."
     },
     "/referral_codes/{code}": {
       "schema": { "type": "object" },
@@ -332,11 +370,11 @@
     },
     "/deposits/{depositId}": {
       "schema": { "$ref": "#/entities/DepositRequest" },
-      "description": "Manual UPI UTR deposit requests."
+      "description": "Manual UPI & Crypto deposit requests."
     },
     "/withdrawals/{withdrawalId}": {
       "schema": { "$ref": "#/entities/WithdrawalRequest" },
-      "description": "Manual Bank/UPI withdrawal requests."
+      "description": "Manual Bank/UPI/Crypto withdrawal requests."
     },
     "/transactions/{txId}": {
       "schema": { "$ref": "#/entities/WalletTransaction" },
@@ -356,7 +394,7 @@
     },
     "/audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
-      "description": "Admin financial and KYC audit logs."
+      "description": "Admin financial audit logs."
     }
   }
 }

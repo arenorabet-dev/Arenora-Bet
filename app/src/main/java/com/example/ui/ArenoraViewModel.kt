@@ -10,6 +10,7 @@ import com.example.data.AuditLog
 import com.example.data.DepositRequest
 import com.example.data.GameEntry
 import com.example.data.GameRound
+import com.example.data.PromoCode
 import com.example.data.Referral
 import com.example.data.ReferralReward
 import com.example.data.ReferralSettings
@@ -29,7 +30,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -48,6 +48,7 @@ enum class MainTab(val label: String) {
 enum class GameModeTab(val label: String) {
     FREE_FIRE("Free Fire"),
     BIG_SMALL("Big / Small"),
+    COLOR_PREDICTION("Color Win"),
     NUMBER_DRAW("Gali / Disawar")
 }
 
@@ -112,8 +113,7 @@ private fun <T> Flow<List<T>>.toSafeListStateFlow(
 class ArenoraViewModel(
     private val repository: ArenoraFirestoreRepository,
     val currentUserId: String,
-    val currentUserEmail: String,
-    val isEmailVerified: Boolean
+    val currentUserEmail: String
 ) : ViewModel() {
 
     private val _currentTab = MutableStateFlow(MainTab.HOME)
@@ -130,6 +130,8 @@ class ArenoraViewModel(
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private var lastAutoSettleCallMs: Long = 0L
 
     // Core User & Config Real-Time Streams
     val userProfileState: StateFlow<UiState<UserProfile?>> =
@@ -149,6 +151,11 @@ class ArenoraViewModel(
 
     val announcements: StateFlow<List<Announcement>> =
         repository.observeAnnouncements().toSafeListStateFlow(viewModelScope, "announcements")
+
+    val promoCodes: StateFlow<List<PromoCode>> =
+        repository.observePromoCodes()
+            .map { list -> list.sortedByDescending { it.createdAt?.seconds ?: 0L } }
+            .toSafeListStateFlow(viewModelScope, "promoCodes")
 
     val tournaments: StateFlow<List<Tournament>> =
         repository.observeTournaments().toSafeListStateFlow(viewModelScope, "tournaments")
@@ -184,25 +191,11 @@ class ArenoraViewModel(
             .map { list -> list.sortedByDescending { it.createdAt?.seconds ?: 0L } }
             .toSafeListStateFlow(viewModelScope, "userTickets")
 
-    // Admin Authorization matches firestore.rules isAdmin() 1:1
-    private val hasAdminDoc: StateFlow<Boolean> =
-        repository.observeIsAdminDoc(currentUserId)
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                emit(false)
-            }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+    // Strict exclusive Admin Authorization matching firestore.rules isAdmin()
+    private val isExclusiveAdminEmail: Boolean =
+        currentUserEmail.equals("arenorabet@gmail.com", ignoreCase = true)
 
-    val isAdmin: StateFlow<Boolean> = hasAdminDoc.map { docExists ->
-        docExists || (isEmailVerified && currentUserEmail.equals("arenorabet@gmail.com", ignoreCase = true))
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000L),
-        isEmailVerified && currentUserEmail.equals("arenorabet@gmail.com", ignoreCase = true)
-    )
+    val isAdmin: StateFlow<Boolean> = MutableStateFlow(isExclusiveAdminEmail).asStateFlow()
 
     // Admin Streams — subscribed ONLY when isAdmin == true
     val allUsers: StateFlow<List<UserProfile>> = isAdmin
@@ -269,21 +262,35 @@ class ArenoraViewModel(
         .toSafeListStateFlow(viewModelScope, "adminReferralRewards")
 
     init {
-        if (isEmailVerified) {
-            viewModelScope.launch {
-                runCatching { repository.syncEmailVerifiedReferral() }
-                runCatching { repository.ensureLiveGameRounds() }
-            }
+        viewModelScope.launch {
+            runCatching { repository.ensureLiveGameRounds() }
         }
     }
 
     fun ensureLiveRounds() {
-        if (!isEmailVerified) return
         val cfg = appConfig.value
         viewModelScope.launch {
             runCatching {
                 repository.ensureLiveGameRounds(
                     bigSmallEnabled = cfg?.bigSmallEnabled ?: true,
+                    colorPredictionEnabled = cfg?.colorPredictionEnabled ?: true,
+                    numberDrawEnabled = cfg?.numberDrawEnabled ?: true
+                )
+            }
+        }
+    }
+
+    fun triggerAutoSettleExpired() {
+        val now = System.currentTimeMillis()
+        if (now - lastAutoSettleCallMs < 4_500L) return
+        lastAutoSettleCallMs = now
+        viewModelScope.launch {
+            runCatching { repository.triggerSettleExpiredGameRounds() }
+            val cfg = appConfig.value
+            runCatching {
+                repository.ensureLiveGameRounds(
+                    bigSmallEnabled = cfg?.bigSmallEnabled ?: true,
+                    colorPredictionEnabled = cfg?.colorPredictionEnabled ?: true,
                     numberDrawEnabled = cfg?.numberDrawEnabled ?: true
                 )
             }
@@ -365,12 +372,6 @@ class ArenoraViewModel(
         }
     }
 
-    fun submitKyc(panNumber: String, govIdNumber: String, docSummary: String, imageBase64: String) {
-        runMutation("KYC documents submitted for Admin verification.") {
-            repository.submitKyc(panNumber, govIdNumber, docSummary, imageBase64)
-        }
-    }
-
     fun joinTournament(tournamentId: String, ign: String, gameUid: String) {
         runMutation("Joined tournament! Room details unlock before start.") {
             repository.joinTournament(tournamentId, ign, gameUid)
@@ -383,6 +384,9 @@ class ArenoraViewModel(
         }
     }
 
+    suspend fun validatePromoCode(code: String, depositAmount: Double) =
+        repository.validatePromoCode(code, depositAmount)
+
     fun submitDeposit(
         amount: Double,
         utrNumber: String,
@@ -393,7 +397,8 @@ class ArenoraViewModel(
         maxDep: Double,
         paymentMethod: String = "UPI",
         cryptoNetwork: String = "",
-        cryptoAmount: String = ""
+        cryptoAmount: String = "",
+        promoCode: String = ""
     ) {
         val label = if (paymentMethod == "CRYPTO") {
             "Crypto deposit submitted! Pending Admin TxHash verification."
@@ -411,7 +416,8 @@ class ArenoraViewModel(
                 maxDep = maxDep,
                 paymentMethod = paymentMethod,
                 cryptoNetwork = cryptoNetwork,
-                cryptoAmount = cryptoAmount
+                cryptoAmount = cryptoAmount,
+                promoCode = promoCode
             )
         }
     }
@@ -465,6 +471,7 @@ class ArenoraViewModel(
         minWd: Double,
         maxWd: Double,
         bigSmallEnabled: Boolean,
+        colorPredictionEnabled: Boolean = true,
         numberDrawEnabled: Boolean,
         dailyBetLimit: Double,
         cryptoEnabled: Boolean = false,
@@ -482,6 +489,7 @@ class ArenoraViewModel(
                 minWd = minWd,
                 maxWd = maxWd,
                 bigSmallEnabled = bigSmallEnabled,
+                colorPredictionEnabled = colorPredictionEnabled,
                 numberDrawEnabled = numberDrawEnabled,
                 dailyBetLimit = dailyBetLimit,
                 cryptoEnabled = cryptoEnabled,
@@ -512,10 +520,21 @@ class ArenoraViewModel(
         prizePool: Double,
         perKillReward: Double,
         maxSlots: Long,
-        startTimeLabel: String
+        startTimeLabel: String,
+        bannerImageBase64: String = ""
     ) {
         runMutation("Tournament published!") {
-            repository.adminCreateTournament(title, mode, mapName, entryFee, prizePool, perKillReward, maxSlots, startTimeLabel)
+            repository.adminCreateTournament(
+                title = title,
+                mode = mode,
+                mapName = mapName,
+                entryFee = entryFee,
+                prizePool = prizePool,
+                perKillReward = perKillReward,
+                maxSlots = maxSlots,
+                startTimeLabel = startTimeLabel,
+                bannerImageBase64 = bannerImageBase64
+            )
         }
     }
 
@@ -570,8 +589,12 @@ class ArenoraViewModel(
     }
 
     fun adminQuickOpenStandardRounds() {
-        runMutation("Big/Small + Gali & Disawar live rounds synced!") {
-            repository.ensureLiveGameRounds(bigSmallEnabled = true, numberDrawEnabled = true)
+        runMutation("3-Min Big/Small, Color Prediction & Gali/Disawar synced!") {
+            repository.ensureLiveGameRounds(
+                bigSmallEnabled = true,
+                colorPredictionEnabled = true,
+                numberDrawEnabled = true
+            )
         }
     }
 
@@ -605,14 +628,8 @@ class ArenoraViewModel(
         }
     }
 
-    fun adminReviewKyc(targetUserId: String, approve: Boolean) {
-        runMutation(if (approve) "KYC verified." else "KYC rejected.") {
-            repository.adminReviewKyc(targetUserId, approve)
-        }
-    }
-
     fun adminToggleBanUser(targetUserId: String, ban: Boolean) {
-        runMutation(if (ban) "User banned." else "User unbanned.") {
+        runMutation(if (ban) "User blocked." else "User unblocked.") {
             repository.adminToggleBanUser(targetUserId, ban)
         }
     }
@@ -623,21 +640,88 @@ class ArenoraViewModel(
         }
     }
 
+    fun adminGrantBonus(targetUserId: String, amount: Double, reason: String) {
+        runMutation("Bonus cash credited to user.") {
+            repository.adminGrantBonus(targetUserId, amount, reason)
+        }
+    }
+
+    fun adminSetUserBalances(
+        targetUserId: String,
+        depositBalance: Double,
+        winningBalance: Double,
+        bonusBalance: Double,
+        reason: String
+    ) {
+        runMutation("User balances updated.") {
+            repository.adminSetUserBalances(targetUserId, depositBalance, winningBalance, bonusBalance, reason)
+        }
+    }
+
+    fun adminChangeUserPassword(targetUserId: String, newPassword: String) {
+        runMutation("User password updated.") {
+            repository.adminChangeUserPassword(targetUserId, newPassword)
+        }
+    }
+
+    fun adminDeleteUser(targetUserId: String) {
+        runMutation("User deleted.") {
+            repository.adminDeleteUser(targetUserId)
+        }
+    }
+
+    fun adminCreatePromoCode(
+        code: String,
+        description: String,
+        bonusType: String,
+        bonusValue: Double,
+        minDeposit: Double,
+        maxBonus: Double,
+        maxUses: Long
+    ) {
+        runMutation("Promo code created!") {
+            repository.adminCreatePromoCode(code, description, bonusType, bonusValue, minDeposit, maxBonus, maxUses)
+        }
+    }
+
+    fun adminTogglePromoCode(code: String, active: Boolean) {
+        runMutation("Promo code updated.") {
+            repository.adminTogglePromoCode(code, active)
+        }
+    }
+
+    fun adminDeletePromoCode(code: String) {
+        runMutation("Promo code deleted.") {
+            repository.adminDeletePromoCode(code)
+        }
+    }
+
     fun adminReplyTicket(ticketId: String, reply: String, closeTicket: Boolean) {
         runMutation("Ticket updated.") {
             repository.adminReplyTicket(ticketId, reply, closeTicket)
         }
     }
 
-    fun adminCreateAnnouncement(title: String, message: String) {
-        runMutation("Announcement published.") {
-            repository.adminCreateAnnouncement(title, message)
+    fun adminCreateAnnouncement(
+        title: String,
+        message: String,
+        imageBase64: String = "",
+        bannerType: String = "OFFER"
+    ) {
+        runMutation("Banner / announcement published.") {
+            repository.adminCreateAnnouncement(title, message, imageBase64, bannerType)
         }
     }
 
     fun adminToggleAnnouncement(announcementId: String, active: Boolean) {
-        runMutation("Announcement visibility updated.") {
+        runMutation("Banner visibility updated.") {
             repository.adminToggleAnnouncement(announcementId, active)
+        }
+    }
+
+    fun adminDeleteAnnouncement(announcementId: String) {
+        runMutation("Banner deleted.") {
+            repository.adminDeleteAnnouncement(announcementId)
         }
     }
 

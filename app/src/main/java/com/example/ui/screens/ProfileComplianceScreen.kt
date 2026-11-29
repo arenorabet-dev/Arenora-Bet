@@ -1,11 +1,6 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,7 +9,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,10 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Redeem
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
@@ -48,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -65,8 +56,6 @@ import com.example.ui.components.InfoNoticeBanner
 import com.example.ui.components.ObsidianCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TermsAndConditionsSheet
-import com.example.ui.components.decodeBase64ToImageBitmap
-import com.example.ui.components.encodeUriToBase64
 import com.example.ui.components.formatFirestoreTimestamp
 import com.example.ui.components.formatInr
 import com.example.ui.theme.AmberContainer
@@ -86,7 +75,7 @@ import com.example.ui.theme.TabularNumberStyle
 import com.example.ui.theme.TextSecondary
 
 private enum class ProfileSubTab(val label: String) {
-    PROFILE_KYC("Profile & KYC"),
+    PROFILE_PAYOUT("Profile & Payout"),
     REFERRALS("Referrals")
 }
 
@@ -105,31 +94,13 @@ fun ProfileComplianceScreen(
 
     val settings = referralSettingsState ?: ReferralSettings()
 
-    var selectedSubTab by remember { mutableStateOf(ProfileSubTab.PROFILE_KYC) }
+    var selectedSubTab by remember { mutableStateOf(ProfileSubTab.PROFILE_PAYOUT) }
     var nameInput by remember(user.name) { mutableStateOf(user.name) }
     var phoneInput by remember(user.phone) { mutableStateOf(user.phone) }
     var upiInput by remember(user.savedUpiId) { mutableStateOf(user.savedUpiId) }
     var bankAccInput by remember(user.savedBankAccount) { mutableStateOf(user.savedBankAccount) }
     var bankIfscInput by remember(user.savedBankIfsc) { mutableStateOf(user.savedBankIfsc) }
-
-    var panInput by remember(user.kycPanNumber) { mutableStateOf(user.kycPanNumber) }
-    var govIdInput by remember(user.kycGovIdNumber) { mutableStateOf(user.kycGovIdNumber) }
-    var kycImageBase64 by remember(user.kycImageBase64) { mutableStateOf(user.kycImageBase64) }
     var showTerms by remember { mutableStateOf(false) }
-
-    val kycPhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            val encoded = encodeUriToBase64(context, uri)
-            if (encoded != null) {
-                kycImageBase64 = encoded
-                viewModel.showToast("KYC ID photo attached.")
-            } else {
-                viewModel.showToast("Image too large. Choose a clearer smaller photo.", isError = true)
-            }
-        }
-    }
 
     if (showTerms) {
         TermsAndConditionsSheet(
@@ -443,111 +414,6 @@ fun ProfileComplianceScreen(
                         Icon(Icons.Default.Save, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text("Save Details", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            // KYC Verification Section
-            item {
-                ObsidianCard(
-                    borderColor = when (user.kycStatus) {
-                        "VERIFIED" -> EmeraldWin.copy(alpha = 0.6f)
-                        "REJECTED" -> CrimsonAlert.copy(alpha = 0.6f)
-                        else -> AmberGold.copy(alpha = 0.45f)
-                    }
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Badge, contentDescription = null, tint = AmberGold)
-                            Spacer(Modifier.width(8.dp))
-                            Text("KYC Verification (PAN + Govt ID)", style = MaterialTheme.typography.titleMedium)
-                        }
-                        StatusPill(
-                            text = user.kycStatus,
-                            color = when (user.kycStatus) {
-                                "VERIFIED" -> EmeraldHighlight
-                                "REJECTED" -> CrimsonAlert
-                                else -> GoldHighlight
-                            },
-                            containerColor = when (user.kycStatus) {
-                                "VERIFIED" -> EmeraldContainer
-                                "REJECTED" -> CrimsonContainer
-                                else -> AmberContainer
-                            }
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-
-                    if (user.kycStatus == "VERIFIED") {
-                        Text("Your KYC is verified. PAN: ${user.kycPanNumber}. You can withdraw winnings anytime.", style = MaterialTheme.typography.bodyMedium, color = EmeraldHighlight)
-                    } else if (user.kycStatus == "PENDING") {
-                        Text("KYC submitted (PAN: ${user.kycPanNumber}). Admin verification is in progress.", style = MaterialTheme.typography.bodyMedium, color = GoldHighlight)
-                    } else {
-                        Text(
-                            text = "Required for Bank/UPI withdrawals and Section 194BA TDS reporting.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = panInput,
-                            onValueChange = { panInput = it.uppercase().take(15) },
-                            label = { Text("PAN Card Number") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("kyc_pan_input")
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = govIdInput,
-                            onValueChange = { govIdInput = it.take(25) },
-                            label = { Text("Aadhaar / Voter ID Number") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("kyc_gov_input")
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = {
-                                kycPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            },
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("kyc_photo_picker_btn")
-                        ) {
-                            Icon(Icons.Default.PhotoLibrary, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (kycImageBase64.isBlank()) "Upload PAN / Govt ID Photo" else "ID Photo Attached (Tap to replace)")
-                        }
-                        val previewBitmap = remember(kycImageBase64) { decodeBase64ToImageBitmap(kycImageBase64) }
-                        if (previewBitmap != null) {
-                            Spacer(Modifier.height(8.dp))
-                            Image(
-                                bitmap = previewBitmap,
-                                contentDescription = "KYC ID Preview",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(130.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                            )
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Button(
-                            onClick = {
-                                viewModel.submitKyc(
-                                    panNumber = panInput,
-                                    govIdNumber = govIdInput,
-                                    docSummary = "PAN: $panInput | Govt ID: $govIdInput",
-                                    imageBase64 = kycImageBase64
-                                )
-                            },
-                            enabled = !isBusy && panInput.trim().length >= 8 && govIdInput.trim().length >= 6,
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("kyc_submit_btn"),
-                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldWin, contentColor = ObsidianDeep)
-                        ) {
-                            Text("Submit KYC for Approval", fontWeight = FontWeight.Bold)
-                        }
                     }
                 }
             }

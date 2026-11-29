@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -10,13 +11,18 @@ import {
   updateDoc,
   where
 } from "firebase/firestore";
-import { auth, db } from "../firebase";
+import { httpsCallable } from "firebase/functions";
+import { auth, db, functions } from "../firebase";
 import { GameEntry, ReferralSettings, summarizeRoundPool } from "../types";
+
+const ADMIN_EMAIL = "arenorabet@gmail.com";
 
 function requireAdminAuth() {
   const user = auth.currentUser;
-  if (!user) throw new Error("Admin session expired. Please sign in again.");
-  return { uid: user.uid, email: user.email || "admin" };
+  if (!user || user.email?.toLowerCase() !== ADMIN_EMAIL) {
+    throw new Error("Only arenorabet@gmail.com can perform admin actions.");
+  }
+  return { uid: user.uid, email: user.email };
 }
 
 async function writeAuditLog(action: string, targetUserId: string, details: string) {
@@ -44,6 +50,7 @@ export async function saveAppConfig(params: {
   minWithdraw: number;
   maxWithdraw: number;
   bigSmallEnabled: boolean;
+  colorPredictionEnabled: boolean;
   numberDrawEnabled: boolean;
   dailyBetLimit: number;
 }) {
@@ -69,6 +76,7 @@ export async function saveAppConfig(params: {
     minWithdraw: Math.max(1, params.minWithdraw),
     maxWithdraw: Math.max(params.minWithdraw, params.maxWithdraw),
     bigSmallEnabled: params.bigSmallEnabled,
+    colorPredictionEnabled: params.colorPredictionEnabled,
     numberDrawEnabled: params.numberDrawEnabled,
     dailyBetLimit: Math.max(10, params.dailyBetLimit),
     updatedAt: serverTimestamp()
@@ -87,6 +95,7 @@ export async function processDeposit(depositId: string, approve: boolean, remark
   const preSnap = await getDoc(depRef);
   if (!preSnap.exists()) throw new Error("Deposit request not found.");
   const targetUserId = String(preSnap.get("userId") || "");
+  const promoCode = String(preSnap.get("promoCode") || "").trim().toUpperCase();
 
   const settingsSnap = await getDoc(doc(db, "referralSettings", "config")).catch(() => null);
   const settings: ReferralSettings = settingsSnap?.exists()
@@ -132,7 +141,11 @@ export async function processDeposit(depositId: string, approve: boolean, remark
     const txReferrerRef = referrerId ? doc(db, "users", referrerId) : null;
     const txReferrerSnap = txReferrerRef ? await tx.get(txReferrerRef) : null;
 
+    const promoRef = promoCode ? doc(db, "promo_codes", promoCode) : null;
+    const promoSnap = promoRef ? await tx.get(promoRef) : null;
+
     const amount = Number(depSnap.get("amount") || 0);
+    const promoBonus = Number(depSnap.get("promoBonusAmount") || 0);
     const utr = String(depSnap.get("utrNumber") || "");
     const payMethod = String(depSnap.get("paymentMethod") || "UPI");
     const finalRemark =
@@ -179,12 +192,23 @@ export async function processDeposit(depositId: string, approve: boolean, remark
       shouldReward = totalRewardInr > 0;
     }
 
+    const promoValid =
+      approve &&
+      promoBonus > 0 &&
+      promoSnap?.exists() &&
+      promoSnap.get("active") === true &&
+      Number(promoSnap.get("usedCount") || 0) < Number(promoSnap.get("maxUses") || 0);
+
     if (approve) {
       const curDep = Number(userSnap.get("depositBalance") || 0);
+      const curBon = Number(userSnap.get("bonusBalance") || 0);
       const userUpdate: Record<string, unknown> = {
         depositBalance: curDep + amount,
         updatedAt: serverTimestamp()
       };
+      if (promoValid) {
+        userUpdate.bonusBalance = curBon + promoBonus;
+      }
       if (shouldReward) userUpdate.referralRewarded = true;
       tx.update(userRef, userUpdate);
 
@@ -200,6 +224,23 @@ export async function processDeposit(depositId: string, approve: boolean, remark
         status: "APPROVED",
         createdAt: serverTimestamp()
       });
+
+      if (promoValid && promoRef && promoSnap) {
+        const curUsed = Number(promoSnap.get("usedCount") || 0);
+        tx.update(promoRef, { usedCount: curUsed + 1 });
+        tx.set(doc(collection(db, "transactions")), {
+          userId: targetUserId,
+          type: "PROMO_BONUS",
+          walletBucket: "BONUS",
+          amount: promoBonus,
+          tdsAmount: 0,
+          netAmount: promoBonus,
+          referenceId: promoCode.slice(0, 32),
+          description: `Promo Code ${promoCode} Deposit Bonus`,
+          status: "COMPLETED",
+          createdAt: serverTimestamp()
+        });
+      }
     }
 
     if (shouldReward && txReferrerRef && txReferrerSnap && txReferralSnap) {
@@ -248,7 +289,7 @@ export async function processDeposit(depositId: string, approve: boolean, remark
       adminEmail,
       action: approve ? "DEPOSIT_APPROVED" : "DEPOSIT_REJECTED",
       targetUserId,
-      details: `${approve ? "Approved" : "Rejected"} INR ${Math.round(amount)} (${payMethod}: ${utr.slice(0, 28)})`,
+      details: `${approve ? "Approved" : "Rejected"} INR ${Math.round(amount)} (${payMethod}: ${utr.slice(0, 28)})${promoValid ? ` + Promo ${promoCode} INR ${promoBonus}` : ""}`,
       createdAt: serverTimestamp()
     });
   });
@@ -353,9 +394,26 @@ export async function settleGameRound(
 
     const gameType = String(roundSnap.get("gameType") || "BIG_SMALL");
     let cleanOutcome = raw;
+    let sizeKey = "";
+    let colorMatches: string[] = [];
+
     if (gameType === "BIG_SMALL") {
-      if (!(/^[0-9]$/.test(raw) || ["BIG", "SMALL", "JADE", "CYAN", "VIOLET"].includes(raw))) {
-        throw new Error("For Big/Small, enter a digit (0-9), BIG, SMALL, JADE, CYAN, or VIOLET.");
+      if (/^[0-9]$/.test(raw)) {
+        sizeKey = parseInt(raw, 10) >= 5 ? "BIG" : "SMALL";
+      } else if (raw === "BIG" || raw === "SMALL") {
+        sizeKey = raw;
+      } else {
+        throw new Error("For Big/Small, enter a digit (0-9), BIG, or SMALL.");
+      }
+    } else if (gameType === "COLOR_PREDICTION") {
+      if (/^[0-9]$/.test(raw)) {
+        const d = parseInt(raw, 10);
+        colorMatches = [d % 2 === 1 ? "GREEN" : "RED"];
+        if (d === 0 || d === 5) colorMatches.push("VIOLET");
+      } else if (raw === "GREEN" || raw === "RED" || raw === "VIOLET") {
+        colorMatches = [raw];
+      } else {
+        throw new Error("For Color Prediction, enter a digit (0-9), GREEN, RED, or VIOLET.");
       }
     } else {
       const digits = raw.replace(/\D/g, "");
@@ -366,34 +424,13 @@ export async function settleGameRound(
     }
     resolvedOutcome = cleanOutcome;
 
-    const digitVal = gameType === "BIG_SMALL" && /^[0-9]$/.test(cleanOutcome) ? parseInt(cleanOutcome, 10) : -1;
-    const sizeKey =
-      digitVal >= 0
-        ? digitVal >= 5
-          ? "BIG"
-          : "SMALL"
-        : cleanOutcome === "BIG" || cleanOutcome === "SMALL"
-          ? cleanOutcome
-          : "";
-    const colorKey =
-      digitVal >= 0
-        ? digitVal % 2 === 1
-          ? "JADE"
-          : "CYAN"
-        : ["JADE", "CYAN", "VIOLET"].includes(cleanOutcome)
-          ? cleanOutcome
-          : "";
-    const isVioletHit = digitVal === 0 || digitVal === 5;
-
     const isWinner = (selRaw: string) => {
       const s = selRaw.trim().toUpperCase();
       if (gameType === "BIG_SMALL") {
-        return (
-          s === cleanOutcome ||
-          (sizeKey !== "" && s === sizeKey) ||
-          (colorKey !== "" && s === colorKey) ||
-          (isVioletHit && s === "VIOLET")
-        );
+        return s === cleanOutcome || (sizeKey !== "" && s === sizeKey);
+      }
+      if (gameType === "COLOR_PREDICTION") {
+        return s === cleanOutcome || colorMatches.includes(s);
       }
       return s.padStart(2, "0") === cleanOutcome;
     };
@@ -416,7 +453,7 @@ export async function settleGameRound(
 
     tx.update(roundRef, {
       status: "SETTLED",
-      settlementMode: isAutoMode ? "AUTO" : String(roundSnap.get("settlementMode") || "MANUAL"),
+      settlementMode: isAutoMode ? "AUTO" : String(roundSnap.get("settlementMode") || "AUTO"),
       winningOutcome: cleanOutcome,
       updatedAt: serverTimestamp()
     });
@@ -474,8 +511,14 @@ export async function autoSettleLeastPayoutRound(roundId: string): Promise<strin
   return await settleGameRound(roundId, summary.leastPayoutOutcome, true);
 }
 
+export async function triggerAutoSettleExpired() {
+  requireAdminAuth();
+  const fn = httpsCallable(functions, "settleExpiredGameRounds");
+  await fn({});
+}
+
 export async function createGameRound(params: {
-  gameType: "BIG_SMALL" | "NUMBER_DRAW";
+  gameType: "BIG_SMALL" | "COLOR_PREDICTION" | "NUMBER_DRAW";
   market: string;
   title: string;
   periodCode: string;
@@ -484,13 +527,13 @@ export async function createGameRound(params: {
   maxStake: number;
 }) {
   requireAdminAuth();
-  await setDoc(doc(collection(db, "game_rounds")), {
+  const payload: Record<string, unknown> = {
     gameType: params.gameType,
     market: params.market.trim().toUpperCase(),
     title: params.title.trim(),
     periodCode: params.periodCode.trim(),
     status: "OPEN",
-    settlementMode: "MANUAL",
+    settlementMode: "AUTO",
     payoutMultiplier: Math.max(1.1, params.multiplier),
     singleNumberMultiplier: 9.0,
     winningOutcome: "",
@@ -498,7 +541,11 @@ export async function createGameRound(params: {
     maxStake: Math.max(params.minStake, params.maxStake),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
-  });
+  };
+  if (params.gameType === "BIG_SMALL" || params.gameType === "COLOR_PREDICTION") {
+    payload.endsAtMillis = Math.floor(Date.now() + 180000);
+  }
+  await setDoc(doc(collection(db, "game_rounds")), payload);
   await writeAuditLog("GAME_ROUND_CREATED", "SYSTEM", `Opened ${params.market} ${params.periodCode}`);
 }
 
@@ -516,35 +563,48 @@ export async function syncLiveGameRounds() {
 
   const midnightIstUtcMs = Date.UTC(yyyy, istNow.getUTCMonth(), istNow.getUTCDate()) - istOffsetMs;
   const elapsed = Math.max(0, Date.now() - midnightIstUtcMs);
-  const variants = [
-    { periodMs: 60000, prefix: "BS_1M", market: "BS_1M", title: "Arena Big/Small 1Min", codeTag: "01" },
-    { periodMs: 180000, prefix: "BS", market: "BS_3M", title: "Arena Big/Small 3Min", codeTag: "03" },
-    { periodMs: 300000, prefix: "BS_5M", market: "BS_5M", title: "Arena Big/Small 5Min", codeTag: "05" },
-    { periodMs: 600000, prefix: "BS_10M", market: "BS_10M", title: "Arena Big/Small 10Min", codeTag: "10" }
-  ];
+  const periodMs = 180000;
+  const slotIndex = Math.floor(elapsed / periodMs) + 1;
+  const slotEndMs = Math.floor(midnightIstUtcMs + slotIndex * periodMs);
 
-  for (const v of variants) {
-    const slotIndex = Math.floor(elapsed / v.periodMs) + 1;
-    const slotEndMs = Math.floor(midnightIstUtcMs + slotIndex * v.periodMs);
-    const bsDocId = `${v.prefix}_${dayKey}_${slotIndex}`;
-    if (!(await getDoc(doc(db, "game_rounds", bsDocId))).exists()) {
-      await setDoc(doc(db, "game_rounds", bsDocId), {
-        gameType: "BIG_SMALL",
-        market: v.market,
-        title: v.title,
-        periodCode: `${dayKey}${v.codeTag}${String(slotIndex).padStart(4, "0")}`,
-        status: "OPEN",
-        settlementMode: "MANUAL",
-        payoutMultiplier: 1.95,
-        singleNumberMultiplier: 9.0,
-        winningOutcome: "",
-        minStake: 10,
-        maxStake: 10000,
-        endsAtMillis: slotEndMs,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
-    }
+  const bsDocId = `BS_${dayKey}_${slotIndex}`;
+  if (!(await getDoc(doc(db, "game_rounds", bsDocId))).exists()) {
+    await setDoc(doc(db, "game_rounds", bsDocId), {
+      gameType: "BIG_SMALL",
+      market: "BS_3M",
+      title: "Big / Small 3-Min",
+      periodCode: `${dayKey}03${String(slotIndex).padStart(4, "0")}`,
+      status: "OPEN",
+      settlementMode: "AUTO",
+      payoutMultiplier: 1.95,
+      singleNumberMultiplier: 9.0,
+      winningOutcome: "",
+      minStake: 10,
+      maxStake: 10000,
+      endsAtMillis: slotEndMs,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  }
+
+  const cpDocId = `CP_${dayKey}_${slotIndex}`;
+  if (!(await getDoc(doc(db, "game_rounds", cpDocId))).exists()) {
+    await setDoc(doc(db, "game_rounds", cpDocId), {
+      gameType: "COLOR_PREDICTION",
+      market: "CP_3M",
+      title: "Color Prediction 3-Min",
+      periodCode: `${dayKey}04${String(slotIndex).padStart(4, "0")}`,
+      status: "OPEN",
+      settlementMode: "AUTO",
+      payoutMultiplier: 2.0,
+      singleNumberMultiplier: 9.0,
+      winningOutcome: "",
+      minStake: 10,
+      maxStake: 10000,
+      endsAtMillis: slotEndMs,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
   }
 
   const galiDocId = `GALI_${dayKey}`;
@@ -555,7 +615,7 @@ export async function syncLiveGameRounds() {
       title: "Gali Super Jodi",
       periodCode: `GALI-${shortDay}`,
       status: "OPEN",
-      settlementMode: "MANUAL",
+      settlementMode: "AUTO",
       payoutMultiplier: 90.0,
       singleNumberMultiplier: 9.0,
       winningOutcome: "",
@@ -574,7 +634,7 @@ export async function syncLiveGameRounds() {
       title: "Disawar Royal Jodi",
       periodCode: `DSWR-${shortDay}`,
       status: "OPEN",
-      settlementMode: "MANUAL",
+      settlementMode: "AUTO",
       payoutMultiplier: 90.0,
       singleNumberMultiplier: 9.0,
       winningOutcome: "",
@@ -590,6 +650,7 @@ export async function createTournament(params: {
   title: string;
   mode: "SOLO" | "DUO" | "SQUAD";
   mapName: string;
+  bannerImageBase64?: string;
   entryFee: number;
   prizePool: number;
   perKillReward: number;
@@ -601,6 +662,7 @@ export async function createTournament(params: {
     title: params.title.trim(),
     mode: params.mode,
     mapName: params.mapName.trim() || "Bermuda",
+    bannerImageBase64: (params.bannerImageBase64 || "").slice(0, 290000),
     entryFee: Math.max(0, params.entryFee),
     prizePool: Math.max(0, params.prizePool),
     perKillReward: Math.max(0, params.perKillReward),
@@ -693,65 +755,129 @@ export async function distributeTournamentPrize(
   });
 }
 
-export async function reviewKyc(targetUserId: string, approve: boolean) {
+// --- User Management via Admin Cloud Function (Block/Unblock, Password, Balances, Bonus, Delete) ---
+
+export async function adminBlockUser(targetUserId: string, ban: boolean) {
   requireAdminAuth();
-  const nextStatus = approve ? "VERIFIED" : "REJECTED";
-  await updateDoc(doc(db, "users", targetUserId), {
-    kycStatus: nextStatus,
-    updatedAt: serverTimestamp()
-  });
-  await writeAuditLog(approve ? "KYC_APPROVED" : "KYC_REJECTED", targetUserId, `KYC -> ${nextStatus}`);
+  const fn = httpsCallable(functions, "adminManageUser");
+  await fn({ action: ban ? "BLOCK" : "UNBLOCK", targetUserId });
 }
 
-export async function toggleBanUser(targetUserId: string, ban: boolean) {
+export async function adminChangeUserPassword(targetUserId: string, newPassword: string) {
   requireAdminAuth();
-  const nextStatus = ban ? "BANNED" : "ACTIVE";
-  await updateDoc(doc(db, "users", targetUserId), {
-    accountStatus: nextStatus,
-    updatedAt: serverTimestamp()
-  });
-  await writeAuditLog(ban ? "USER_BANNED" : "USER_UNBANNED", targetUserId, `Account -> ${nextStatus}`);
+  if (newPassword.length < 8) throw new Error("New password must be at least 8 characters.");
+  const fn = httpsCallable(functions, "adminManageUser");
+  await fn({ action: "UPDATE_PASSWORD", targetUserId, newPassword });
 }
 
-export async function adjustUserWallet(
+export async function adminSetUserBalances(
   targetUserId: string,
-  bucket: "DEPOSIT" | "WINNING" | "BONUS",
-  deltaAmount: number,
+  depositBalance: number,
+  winningBalance: number,
+  bonusBalance: number,
   reason: string
 ) {
-  const { uid: adminUid, email: adminEmail } = requireAdminAuth();
-  if (reason.trim().length < 3) throw new Error("Reason required (min 3 chars).");
-  if (!deltaAmount) throw new Error("Delta cannot be zero.");
-
-  const userRef = doc(db, "users", targetUserId);
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(userRef);
-    if (!snap.exists()) throw new Error("User not found.");
-    const field = bucket === "WINNING" ? "winningBalance" : bucket === "BONUS" ? "bonusBalance" : "depositBalance";
-    const cur = Number(snap.get(field) || 0);
-    const updated = Math.max(0, cur + deltaAmount);
-    tx.update(userRef, { [field]: updated, updatedAt: serverTimestamp() });
-    tx.set(doc(collection(db, "transactions")), {
-      userId: targetUserId,
-      type: "ADMIN_ADJUSTMENT",
-      walletBucket: bucket,
-      amount: Math.abs(deltaAmount),
-      tdsAmount: 0,
-      netAmount: Math.abs(deltaAmount),
-      referenceId: `ADM-${Date.now().toString(36).toUpperCase().slice(-6)}`,
-      description: `${deltaAmount >= 0 ? "+" : "-"}INR ${Math.round(Math.abs(deltaAmount))}: ${reason.trim()}`.slice(0, 250),
-      status: "COMPLETED",
-      createdAt: serverTimestamp()
-    });
-    tx.set(doc(collection(db, "audit_logs")), {
-      adminId: adminUid,
-      adminEmail,
-      action: "MANUAL_WALLET_ADJUST",
-      targetUserId,
-      details: `${bucket} ${deltaAmount >= 0 ? "+" : ""}${deltaAmount} | ${reason.trim()}`.slice(0, 500),
-      createdAt: serverTimestamp()
-    });
+  requireAdminAuth();
+  const fn = httpsCallable(functions, "adminManageUser");
+  await fn({
+    action: "SET_BALANCES",
+    targetUserId,
+    depositBalance: Math.max(0, depositBalance),
+    winningBalance: Math.max(0, winningBalance),
+    bonusBalance: Math.max(0, bonusBalance),
+    reason: reason.trim() || "Admin balance update"
   });
+}
+
+export async function adminGrantBonus(targetUserId: string, bonusAmount: number, reason: string) {
+  requireAdminAuth();
+  if (bonusAmount <= 0) throw new Error("Bonus amount must be greater than 0.");
+  const fn = httpsCallable(functions, "adminManageUser");
+  await fn({
+    action: "CREDIT_BONUS",
+    targetUserId,
+    bonusAmount,
+    reason: reason.trim() || "Special Admin Bonus Cash"
+  });
+}
+
+export async function adminDeleteUser(targetUserId: string) {
+  requireAdminAuth();
+  const fn = httpsCallable(functions, "adminManageUser");
+  await fn({ action: "DELETE_USER", targetUserId });
+}
+
+// --- Banners & Announcements ---
+
+export async function createAnnouncement(
+  title: string,
+  message: string,
+  bannerType = "OFFER",
+  imageBase64 = ""
+) {
+  requireAdminAuth();
+  await setDoc(doc(collection(db, "announcements")), {
+    title: title.trim().slice(0, 120),
+    message: message.trim().slice(0, 1000),
+    bannerType: bannerType.trim().slice(0, 30) || "OFFER",
+    imageBase64: (imageBase64 || "").slice(0, 290000),
+    active: true,
+    createdAt: serverTimestamp()
+  });
+  await writeAuditLog("BANNER_CREATED", "SYSTEM", `${bannerType}: ${title.trim().slice(0, 100)}`);
+}
+
+export async function toggleAnnouncement(id: string, active: boolean) {
+  requireAdminAuth();
+  await updateDoc(doc(db, "announcements", id), { active });
+}
+
+export async function deleteAnnouncement(id: string) {
+  requireAdminAuth();
+  await deleteDoc(doc(db, "announcements", id));
+  await writeAuditLog("BANNER_DELETED", "SYSTEM", `Deleted banner ${id}`);
+}
+
+// --- Promo Codes ---
+
+export async function createPromoCode(params: {
+  code: string;
+  description: string;
+  bonusType: "PERCENT" | "FLAT";
+  bonusValue: number;
+  minDeposit: number;
+  maxBonus: number;
+  maxUses: number;
+}) {
+  requireAdminAuth();
+  const cleanCode = params.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+  if (cleanCode.length < 2 || cleanCode.length > 32) {
+    throw new Error("Promo code must be 2–32 alphanumeric characters.");
+  }
+  await setDoc(doc(db, "promo_codes", cleanCode), {
+    code: cleanCode,
+    description: params.description.trim().slice(0, 200) || `Extra deposit bonus (${cleanCode})`,
+    bonusType: params.bonusType,
+    bonusValue: Math.max(1, params.bonusValue),
+    minDeposit: Math.max(0, params.minDeposit),
+    maxBonus: Math.max(0, params.maxBonus),
+    maxUses: Math.max(1, Math.floor(params.maxUses)),
+    usedCount: 0,
+    active: true,
+    createdAt: serverTimestamp()
+  });
+  await writeAuditLog("PROMO_CREATED", "SYSTEM", `Created promo ${cleanCode}`);
+}
+
+export async function togglePromoCode(code: string, active: boolean) {
+  requireAdminAuth();
+  await updateDoc(doc(db, "promo_codes", code), { active });
+}
+
+export async function deletePromoCode(code: string) {
+  requireAdminAuth();
+  await deleteDoc(doc(db, "promo_codes", code));
+  await writeAuditLog("PROMO_DELETED", "SYSTEM", `Deleted promo ${code}`);
 }
 
 export async function replyTicket(ticketId: string, reply: string, closeTicket: boolean) {
@@ -763,22 +889,6 @@ export async function replyTicket(ticketId: string, reply: string, closeTicket: 
     updatedAt: serverTimestamp()
   });
   await writeAuditLog("TICKET_UPDATED", "SYSTEM", `Ticket ${ticketId} -> ${nextStatus}`);
-}
-
-export async function createAnnouncement(title: string, message: string) {
-  requireAdminAuth();
-  await setDoc(doc(collection(db, "announcements")), {
-    title: title.trim().slice(0, 120),
-    message: message.trim().slice(0, 1000),
-    active: true,
-    createdAt: serverTimestamp()
-  });
-  await writeAuditLog("ANNOUNCEMENT_CREATED", "SYSTEM", title.trim().slice(0, 120));
-}
-
-export async function toggleAnnouncement(id: string, active: boolean) {
-  requireAdminAuth();
-  await updateDoc(doc(db, "announcements", id), { active });
 }
 
 export async function saveReferralSettings(settings: ReferralSettings) {
@@ -904,37 +1014,36 @@ export async function processReferralPayout(
         status: "COMPLETED",
         createdAt: serverTimestamp()
       });
-    } else if (action === "REJECT") {
-      tx.update(refDoc, {
-        status: "REJECTED",
-        fraudFlags: (reason.trim() || "Rejected by Admin").slice(0, 200)
-      });
     } else if (action === "REVOKE") {
-      if (curStatus !== "REWARDED") throw new Error("Only rewarded referrals can be revoked.");
-      const amt = Number(snap.get("rewardAmountInr") || 0);
+      const prevAmt = Number(snap.get("rewardAmountInr") || 0);
       const bucket = snap.get("walletBucket") === "WINNING" ? "WINNING" : "BONUS";
       const field = bucket === "WINNING" ? "winningBalance" : "bonusBalance";
       const curBal = Number(referrerSnap.get(field) || 0);
-      tx.update(referrerRef, { [field]: Math.max(0, curBal - amt), updatedAt: serverTimestamp() });
+      tx.update(referrerRef, { [field]: Math.max(0, curBal - prevAmt), updatedAt: serverTimestamp() });
       tx.update(refDoc, {
         status: "REVOKED",
         fraudFlags: (reason.trim() || "Revoked by Admin").slice(0, 200)
       });
       for (const rRef of activeRewardRefs) tx.update(rRef, { status: "REVOKED" });
-      if (amt > 0) {
+      if (amtPositive(prevAmt)) {
         tx.set(doc(collection(db, "transactions")), {
           userId: referrerId,
           type: "REFERRAL_REVERSAL",
           walletBucket: bucket,
-          amount: amt,
+          amount: prevAmt,
           tdsAmount: 0,
-          netAmount: amt,
+          netAmount: prevAmt,
           referenceId: `REV-${referredId.slice(0, 8)}`,
           description: `Referral reversed: ${reason.trim() || "Admin action"}`.slice(0, 250),
           status: "REVOKED",
           createdAt: serverTimestamp()
         });
       }
+    } else {
+      tx.update(refDoc, {
+        status: "REJECTED",
+        fraudFlags: (reason.trim() || "Rejected by Admin").slice(0, 200)
+      });
     }
 
     tx.set(doc(collection(db, "audit_logs")), {
@@ -946,4 +1055,8 @@ export async function processReferralPayout(
       createdAt: serverTimestamp()
     });
   });
+}
+
+function amtPositive(n: number) {
+  return Number.isFinite(n) && n > 0;
 }

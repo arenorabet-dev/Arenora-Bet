@@ -65,6 +65,7 @@ import com.example.ui.components.CopyableChip
 import com.example.ui.components.InfoNoticeBanner
 import com.example.ui.components.ObsidianCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.decodeBase64ToImageBitmap
 import com.example.ui.components.formatFirestoreTimestamp
 import com.example.ui.components.formatInr
 import com.example.ui.theme.AmberContainer
@@ -269,9 +270,25 @@ fun FreeFireView(
                             (tourney.filledSlots.toFloat() / tourney.maxSlots.toFloat()).coerceIn(0f, 1f)
                         } else 0f
 
+                        val bannerBitmap = remember(tourney.bannerImageBase64) {
+                            decodeBase64ToImageBitmap(tourney.bannerImageBase64)
+                        }
+
                         ObsidianCard(
                             borderColor = if (isRegistered) EmeraldWin.copy(alpha = 0.5f) else SlateBorder
                         ) {
+                            if (bannerBitmap != null) {
+                                Image(
+                                    bitmap = bannerBitmap,
+                                    contentDescription = "${tourney.title} banner",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(132.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                                Spacer(Modifier.height(10.dp))
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,

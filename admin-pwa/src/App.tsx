@@ -1,13 +1,32 @@
 import { useEffect, useState } from "react";
 import { User, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { collection, doc, limit, onSnapshot, orderBy, query } from "firebase/firestore";
-import { Eye, EyeOff, LogOut, ShieldCheck, Wallet, Gamepad2, Users, Gift, FileText, LayoutDashboard } from "lucide-react";
+import {
+  Dices,
+  Eye,
+  EyeOff,
+  FileText,
+  Flame,
+  Gift,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Palette,
+  ShieldCheck,
+  Sparkles,
+  Tag,
+  Users,
+  Wallet,
+  X
+} from "lucide-react";
 import { auth, db } from "./firebase";
 import { InstallPwaBanner } from "./components/InstallPwaBanner";
 import { OverviewTab } from "./tabs/OverviewTab";
 import { PaymentsTab } from "./tabs/PaymentsTab";
-import { GamesPoolTab } from "./tabs/GamesPoolTab";
-import { UsersKycTab } from "./tabs/UsersKycTab";
+import { FreeFireTab } from "./tabs/FreeFireTab";
+import { GamePoolTab } from "./tabs/GamePoolTab";
+import { PromoBonusTab } from "./tabs/PromoBonusTab";
+import { UserDataTab } from "./tabs/UserDataTab";
 import { ReferralsTab } from "./tabs/ReferralsTab";
 import { TicketsLogsTab } from "./tabs/TicketsLogsTab";
 import {
@@ -17,6 +36,7 @@ import {
   DepositRequest,
   GameEntry,
   GameRound,
+  PromoCode,
   ReferralRecord,
   ReferralSettings,
   SupportTicket,
@@ -26,22 +46,32 @@ import {
   WithdrawalRequest
 } from "./types";
 
-type AdminTab = "OVERVIEW" | "PAYMENTS" | "GAMES" | "REFERRALS" | "USERS" | "TICKETS";
+type AdminSection =
+  | "OVERVIEW"
+  | "PAYMENTS"
+  | "FREE_FIRE"
+  | "BIG_SMALL"
+  | "COLOR_PREDICTION"
+  | "GALI_DISAWAR"
+  | "PROMO_BONUS"
+  | "USERS"
+  | "REFERRALS"
+  | "TICKETS";
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [hasAdminDoc, setHasAdminDoc] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
-  const [tab, setTab] = useState<AdminTab>("GAMES");
+  const [section, setSection] = useState<AdminSection>("BIG_SMALL");
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
 
-  // Live Firestore streams
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [promoCodes, setPromoCodes] = useState<PromoCode[]>([]);
   const [deposits, setDeposits] = useState<DepositRequest[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
@@ -68,21 +98,7 @@ export default function App() {
     });
   }, []);
 
-  useEffect(() => {
-    if (!user) {
-      setHasAdminDoc(false);
-      return;
-    }
-    return onSnapshot(doc(db, "admins", user.uid), (snap) => {
-      setHasAdminDoc(snap.exists());
-    });
-  }, [user]);
-
-  const isAdmin =
-    Boolean(user) &&
-    (hasAdminDoc ||
-      (user?.emailVerified === true &&
-        user?.email?.toLowerCase() === "arenorabet@gmail.com"));
+  const isAdmin = Boolean(user) && user?.email?.toLowerCase() === "arenorabet@gmail.com";
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -92,6 +108,13 @@ export default function App() {
       }),
       onSnapshot(query(collection(db, "announcements"), orderBy("createdAt", "desc")), (s) =>
         setAnnouncements(s.docs.map((d) => ({ id: d.id, ...d.data() } as Announcement)))
+      ),
+      onSnapshot(collection(db, "promo_codes"), (s) =>
+        setPromoCodes(
+          s.docs
+            .map((d) => ({ id: d.id, ...d.data() } as PromoCode))
+            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+        )
       ),
       onSnapshot(collection(db, "deposits"), (s) =>
         setDeposits(
@@ -183,7 +206,8 @@ export default function App() {
             {user && !isAdmin ? (
               <div className="space-y-3 rounded-2xl border border-red-500/40 bg-red-950/30 p-4 text-sm text-red-200">
                 <p>
-                  Signed in as <strong>{user.email}</strong>, which does not have verified Admin authorization in Firestore.
+                  Signed in as <strong>{user.email}</strong>. Admin access is restricted exclusively to{" "}
+                  <strong>arenorabet@gmail.com</strong>.
                 </p>
                 <button
                   onClick={() => signOut(auth)}
@@ -201,7 +225,7 @@ export default function App() {
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="admin@yourdomain.com"
+                    placeholder="arenorabet@gmail.com"
                     className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3.5 py-2.5 text-sm text-white outline-none focus:border-amber-500"
                   />
                 </label>
@@ -239,104 +263,206 @@ export default function App() {
     );
   }
 
-  const tabs: { id: AdminTab; label: string; icon: React.ReactNode }[] = [
-    { id: "OVERVIEW", label: "Overview", icon: <LayoutDashboard className="h-4 w-4" /> },
-    { id: "PAYMENTS", label: "UPI & Crypto", icon: <Wallet className="h-4 w-4" /> },
-    { id: "GAMES", label: "Pools & Games", icon: <Gamepad2 className="h-4 w-4" /> },
-    { id: "REFERRALS", label: "Referrals", icon: <Gift className="h-4 w-4" /> },
-    { id: "USERS", label: "Users & KYC", icon: <Users className="h-4 w-4" /> },
-    { id: "TICKETS", label: "Tickets & Logs", icon: <FileText className="h-4 w-4" /> }
+  const navItems: { id: AdminSection; label: string; group: string; icon: React.ReactNode }[] = [
+    { id: "OVERVIEW", label: "Overview & Banners", group: "Operations", icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: "PAYMENTS", label: "UPI & Crypto", group: "Operations", icon: <Wallet className="h-4 w-4" /> },
+    { id: "FREE_FIRE", label: "Free Fire", group: "Games", icon: <Flame className="h-4 w-4" /> },
+    { id: "BIG_SMALL", label: "Big / Small (3m)", group: "Games", icon: <Sparkles className="h-4 w-4" /> },
+    { id: "COLOR_PREDICTION", label: "Color Prediction (3m)", group: "Games", icon: <Palette className="h-4 w-4" /> },
+    { id: "GALI_DISAWAR", label: "Gali / Disawar", group: "Games", icon: <Dices className="h-4 w-4" /> },
+    { id: "PROMO_BONUS", label: "Promo & Bonus", group: "Growth & Users", icon: <Tag className="h-4 w-4" /> },
+    { id: "USERS", label: "User Data", group: "Growth & Users", icon: <Users className="h-4 w-4" /> },
+    { id: "REFERRALS", label: "Referrals", group: "Growth & Users", icon: <Gift className="h-4 w-4" /> },
+    { id: "TICKETS", label: "Tickets & Logs", group: "Growth & Users", icon: <FileText className="h-4 w-4" /> }
   ];
 
-  return (
-    <div className="min-h-screen bg-obsidian text-slate-100 safe-bottom">
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-obsidian/95 backdrop-blur safe-top">
-        <div className="mx-auto max-w-5xl px-4 py-3 flex items-center justify-between gap-3">
+  const activeNav = navItems.find((n) => n.id === section);
+
+  const SidebarContent = (
+    <div className="flex h-full flex-col justify-between p-4">
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-800">
           <div className="flex items-center gap-2.5">
             <img src="/icons/icon-192.png" alt="Arenora" className="h-9 w-9 rounded-xl border border-amber-500/40" />
             <div>
-              <div className="flex items-center gap-1.5 font-extrabold text-white text-sm sm:text-base">
+              <div className="flex items-center gap-1 font-extrabold text-white text-sm">
                 <span>Arenora Admin</span>
                 <ShieldCheck className="h-4 w-4 text-emerald-400" />
               </div>
-              <div className="text-[11px] text-slate-400 truncate max-w-[180px] sm:max-w-none">{user.email}</div>
+              <div className="text-[11px] text-slate-400 truncate max-w-[155px]">{user.email}</div>
             </div>
           </div>
           <button
-            onClick={() => signOut(auth)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slatecard px-3 py-2 text-xs font-semibold text-slate-200 hover:border-red-400"
+            onClick={() => setDrawerOpen(false)}
+            aria-label="Close menu"
+            className="lg:hidden rounded-lg p-1 text-slate-400 hover:text-white"
           >
-            <LogOut className="h-3.5 w-3.5" /> Sign Out
+            <X className="h-5 w-5" />
           </button>
         </div>
 
-        <nav className="mx-auto max-w-5xl px-4 pb-2.5 flex gap-2 overflow-x-auto no-scrollbar">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                tab === t.id
-                  ? "bg-amber-500 text-slate-950"
-                  : "bg-slatecard text-slate-300 border border-slate-800"
+        <nav className="space-y-1">
+          {navItems.map((item, idx) => {
+            const prevGroup = idx > 0 ? navItems[idx - 1].group : "";
+            return (
+              <div key={item.id}>
+                {item.group !== prevGroup && (
+                  <div className="px-2.5 pt-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    {item.group}
+                  </div>
+                )}
+                <button
+                  onClick={() => {
+                    setSection(item.id);
+                    setDrawerOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
+                    section === item.id
+                      ? "bg-amber-500 text-slate-950"
+                      : "text-slate-300 hover:bg-slate-elevated"
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              </div>
+            );
+          })}
+        </nav>
+      </div>
+
+      <button
+        onClick={() => signOut(auth)}
+        className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2.5 text-xs font-semibold text-slate-200 hover:border-red-400"
+      >
+        <LogOut className="h-3.5 w-3.5" /> Sign Out
+      </button>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-obsidian text-slate-100 flex safe-bottom">
+      {/* Desktop Permanent Sidebar */}
+      <aside className="hidden lg:block w-64 shrink-0 border-r border-slate-800 bg-slatecard/95 sticky top-0 h-screen overflow-y-auto">
+        {SidebarContent}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {drawerOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div className="fixed inset-0 bg-black/75" onClick={() => setDrawerOpen(false)} />
+          <aside className="relative z-10 w-72 max-w-[82vw] h-full bg-slatecard border-r border-slate-800 overflow-y-auto safe-top">
+            {SidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="sticky top-0 z-30 border-b border-slate-800 bg-obsidian/95 backdrop-blur safe-top">
+          <div className="mx-auto max-w-5xl px-4 py-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <button
+                onClick={() => setDrawerOpen(true)}
+                aria-label="Open navigation sidebar"
+                className="lg:hidden rounded-xl border border-slate-700 bg-slatecard p-2 text-slate-200"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+              <div>
+                <div className="font-extrabold text-white text-sm sm:text-base">
+                  {activeNav?.label || "Arenora Admin"}
+                </div>
+                <div className="text-[11px] text-slate-400 hidden sm:block">
+                  Real-Money INR &amp; Crypto Operations Console
+                </div>
+              </div>
+            </div>
+            <div className="text-xs font-semibold text-emerald-400 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1">
+              Auto-Mode Ready
+            </div>
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-5xl px-4 py-4">
+          <InstallPwaBanner />
+
+          {toast && (
+            <div
+              className={`mb-4 rounded-2xl border px-4 py-3 text-sm font-semibold ${
+                toast.isError
+                  ? "border-red-500/50 bg-red-950/60 text-red-200"
+                  : "border-emerald-500/50 bg-emerald-950/60 text-emerald-200"
               }`}
             >
-              {t.icon}
-              <span>{t.label}</span>
-            </button>
-          ))}
-        </nav>
-      </header>
+              {toast.msg}
+            </div>
+          )}
 
-      <main className="mx-auto max-w-5xl px-4 py-4">
-        <InstallPwaBanner />
-
-        {toast && (
-          <div
-            className={`mb-4 rounded-2xl border px-4 py-3 text-sm font-semibold ${
-              toast.isError
-                ? "border-red-500/50 bg-red-950/60 text-red-200"
-                : "border-emerald-500/50 bg-emerald-950/60 text-emerald-200"
-            }`}
-          >
-            {toast.msg}
-          </div>
-        )}
-
-        {tab === "OVERVIEW" && (
-          <OverviewTab
-            users={users}
-            deposits={deposits}
-            withdrawals={withdrawals}
-            tournaments={tournaments}
-            announcements={announcements}
-            tickets={tickets}
-            notify={notify}
-          />
-        )}
-        {tab === "PAYMENTS" && (
-          <PaymentsTab
-            appConfig={appConfig}
-            deposits={deposits}
-            withdrawals={withdrawals}
-            notify={notify}
-          />
-        )}
-        {tab === "GAMES" && (
-          <GamesPoolTab
-            rounds={rounds}
-            allEntries={entries}
-            tournaments={tournaments}
-            registrations={registrations}
-            notify={notify}
-          />
-        )}
-        {tab === "REFERRALS" && (
-          <ReferralsTab settings={refSettings} referrals={referrals} notify={notify} />
-        )}
-        {tab === "USERS" && <UsersKycTab users={users} notify={notify} />}
-        {tab === "TICKETS" && <TicketsLogsTab tickets={tickets} logs={logs} notify={notify} />}
-      </main>
+          {section === "OVERVIEW" && (
+            <OverviewTab
+              users={users}
+              deposits={deposits}
+              withdrawals={withdrawals}
+              tournaments={tournaments}
+              announcements={announcements}
+              tickets={tickets}
+              notify={notify}
+            />
+          )}
+          {section === "PAYMENTS" && (
+            <PaymentsTab
+              appConfig={appConfig}
+              deposits={deposits}
+              withdrawals={withdrawals}
+              notify={notify}
+            />
+          )}
+          {section === "FREE_FIRE" && (
+            <FreeFireTab
+              tournaments={tournaments}
+              registrations={registrations}
+              notify={notify}
+            />
+          )}
+          {section === "BIG_SMALL" && (
+            <GamePoolTab
+              gameType="BIG_SMALL"
+              rounds={rounds}
+              allEntries={entries}
+              notify={notify}
+            />
+          )}
+          {section === "COLOR_PREDICTION" && (
+            <GamePoolTab
+              gameType="COLOR_PREDICTION"
+              rounds={rounds}
+              allEntries={entries}
+              notify={notify}
+            />
+          )}
+          {section === "GALI_DISAWAR" && (
+            <GamePoolTab
+              gameType="NUMBER_DRAW"
+              rounds={rounds}
+              allEntries={entries}
+              notify={notify}
+            />
+          )}
+          {section === "PROMO_BONUS" && (
+            <PromoBonusTab
+              promoCodes={promoCodes}
+              users={users}
+              notify={notify}
+            />
+          )}
+          {section === "USERS" && <UserDataTab users={users} notify={notify} />}
+          {section === "REFERRALS" && (
+            <ReferralsTab settings={refSettings} referrals={referrals} notify={notify} />
+          )}
+          {section === "TICKETS" && <TicketsLogsTab tickets={tickets} logs={logs} notify={notify} />}
+        </main>
+      </div>
     </div>
   );
 }

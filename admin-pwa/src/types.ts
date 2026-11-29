@@ -14,6 +14,7 @@ export interface AppConfig {
   minWithdraw: number;
   maxWithdraw: number;
   bigSmallEnabled: boolean;
+  colorPredictionEnabled?: boolean;
   numberDrawEnabled: boolean;
   dailyBetLimit: number;
   updatedAt?: Timestamp | null;
@@ -23,6 +24,22 @@ export interface Announcement {
   id: string;
   title: string;
   message: string;
+  imageBase64?: string;
+  bannerType?: string;
+  active: boolean;
+  createdAt?: Timestamp | null;
+}
+
+export interface PromoCode {
+  id: string;
+  code: string;
+  description: string;
+  bonusType: "PERCENT" | "FLAT";
+  bonusValue: number;
+  minDeposit: number;
+  maxBonus: number;
+  maxUses: number;
+  usedCount: number;
   active: boolean;
   createdAt?: Timestamp | null;
 }
@@ -35,11 +52,7 @@ export interface UserProfile {
   phone: string;
   role: string;
   accountStatus: string;
-  kycStatus: string;
-  kycPanNumber?: string;
-  kycGovIdNumber?: string;
-  kycDocSummary?: string;
-  kycImageBase64?: string;
+  kycStatus?: string;
   depositBalance: number;
   winningBalance: number;
   bonusBalance: number;
@@ -63,6 +76,8 @@ export interface DepositRequest {
   utrNumber: string;
   upiIdUsed: string;
   screenshotBase64?: string;
+  promoCode?: string;
+  promoBonusAmount?: number;
   status: string;
   adminRemark: string;
   createdAt?: Timestamp | null;
@@ -92,6 +107,7 @@ export interface Tournament {
   title: string;
   mode: "SOLO" | "DUO" | "SQUAD";
   mapName: string;
+  bannerImageBase64?: string;
   entryFee: number;
   prizePool: number;
   perKillReward: number;
@@ -120,7 +136,7 @@ export interface TournamentRegistration {
 
 export interface GameRound {
   id: string;
-  gameType: "BIG_SMALL" | "NUMBER_DRAW";
+  gameType: "BIG_SMALL" | "COLOR_PREDICTION" | "NUMBER_DRAW";
   market?: string;
   title: string;
   periodCode: string;
@@ -139,7 +155,7 @@ export interface GameEntry {
   id: string;
   userId: string;
   roundId: string;
-  gameType: "BIG_SMALL" | "NUMBER_DRAW";
+  gameType: "BIG_SMALL" | "COLOR_PREDICTION" | "NUMBER_DRAW";
   market?: string;
   selection: string;
   stake: number;
@@ -245,7 +261,7 @@ export function formatTs(ts?: Timestamp | null): string {
 
 function normalizeSel(gameType: string, raw: string): string {
   const clean = (raw || "").trim().toUpperCase();
-  if (gameType === "BIG_SMALL") return clean;
+  if (gameType === "BIG_SMALL" || gameType === "COLOR_PREDICTION") return clean;
   const digits = clean.replace(/\D/g, "");
   return digits ? digits.padStart(2, "0") : clean;
 }
@@ -264,7 +280,7 @@ export function summarizeRoundPool(gameType: string, entries: GameEntry[]): Roun
   }
 
   const candidates =
-    gameType === "BIG_SMALL"
+    gameType === "BIG_SMALL" || gameType === "COLOR_PREDICTION"
       ? Array.from({ length: 10 }, (_, i) => String(i))
       : Array.from({ length: 100 }, (_, i) => String(i).padStart(2, "0"));
 
@@ -272,11 +288,24 @@ export function summarizeRoundPool(gameType: string, entries: GameEntry[]): Roun
     if (gameType === "BIG_SMALL") {
       const digit = parseInt(outcome, 10);
       const sizeKey = digit >= 5 ? "BIG" : "SMALL";
-      const parityColorKey = digit % 2 === 1 ? "JADE" : "CYAN";
-      const isViolet = digit === 0 || digit === 5;
       const matching = openEntries.filter((e) => {
         const s = e.selection.trim().toUpperCase();
-        return s === outcome || s === sizeKey || s === parityColorKey || (isViolet && s === "VIOLET");
+        return s === outcome || s === sizeKey;
+      });
+      return {
+        outcome,
+        directStake: stakeBySelection[outcome] || 0,
+        totalPayoutLiability: matching.reduce((acc, m) => acc + (m.potentialPayout || 0), 0),
+        ticketCount: matching.length
+      };
+    }
+    if (gameType === "COLOR_PREDICTION") {
+      const digit = parseInt(outcome, 10);
+      const colorMatches = [digit % 2 === 1 ? "GREEN" : "RED"];
+      if (digit === 0 || digit === 5) colorMatches.push("VIOLET");
+      const matching = openEntries.filter((e) => {
+        const s = e.selection.trim().toUpperCase();
+        return s === outcome || colorMatches.includes(s);
       });
       return {
         outcome,

@@ -72,10 +72,9 @@ import com.example.ui.theme.EmeraldHighlight
 import com.example.ui.theme.EmeraldWin
 import com.example.ui.theme.GoldHighlight
 import com.example.ui.theme.ObsidianDeep
-import com.example.ui.theme.ObsidianViolet
-import com.example.ui.theme.RoyalPurple
-import com.example.ui.theme.RoyalPurpleBright
-import com.example.ui.theme.RoyalPurpleContainer
+import com.example.ui.theme.SkyContainer
+import com.example.ui.theme.SkyHighlight
+import com.example.ui.theme.SkyInfo
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
@@ -163,7 +162,7 @@ fun NumberDrawView(
                 subtitle = "00–99 Super Jodi • 90x Instant INR Win • Daily Markets",
                 badgeText = "${openRounds.size} MARKETS OPEN",
                 badgeColor = GoldHighlight,
-                accentGradient = listOf(AmberContainer, ObsidianViolet, SlateCard)
+                accentGradient = listOf(AmberContainer, SlateElevated, SlateCard)
             )
         }
 
@@ -227,7 +226,7 @@ fun NumberDrawView(
                                     Column(
                                         modifier = Modifier
                                             .background(
-                                                if (selected) Brush.horizontalGradient(listOf(RoyalPurpleContainer, AmberContainer))
+                                                if (selected) Brush.horizontalGradient(listOf(SkyContainer, AmberContainer))
                                                 else Brush.horizontalGradient(listOf(SlateCard, SlateElevated))
                                             )
                                             .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -277,8 +276,8 @@ fun NumberDrawView(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Surface(
                                         shape = RoundedCornerShape(50),
-                                        color = RoyalPurpleContainer,
-                                        border = BorderStroke(1.dp, RoyalPurpleBright.copy(alpha = 0.55f))
+                                        color = SkyContainer,
+                                        border = BorderStroke(1.dp, SkyHighlight.copy(alpha = 0.55f))
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -344,8 +343,8 @@ fun NumberDrawView(
                                         onClick = { selectedDecade = dec },
                                         label = { Text("${dec}0–${dec}9", style = TabularNumberStyle) },
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = RoyalPurple,
-                                            selectedLabelColor = TextPrimary,
+                                            selectedContainerColor = SkyInfo,
+                                            selectedLabelColor = ObsidianDeep,
                                             containerColor = SlateElevated,
                                             labelColor = TextSecondary
                                         )
@@ -541,7 +540,7 @@ fun NumberDrawView(
                                 optionLabel = "₹500 on Exact Jodi (00–99)",
                                 multiplierText = "90x",
                                 exampleText = "Win ₹45,000 directly in Withdrawable Balance",
-                                accent = RoyalPurpleBright
+                                accent = SkyHighlight
                             )
                         }
                     }
@@ -594,7 +593,7 @@ private fun GaliDisawarScoreboardRow(latestGali: String, latestDisawar: String) 
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = SlateCard,
-            border = BorderStroke(1.dp, RoyalPurpleBright.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, SkyHighlight.copy(alpha = 0.55f)),
             modifier = Modifier.weight(1f)
         ) {
             Column(
@@ -608,7 +607,7 @@ private fun GaliDisawarScoreboardRow(latestGali: String, latestDisawar: String) 
                     style = TabularNumberStyle.copy(
                         fontSize = MaterialTheme.typography.headlineMedium.fontSize,
                         fontWeight = FontWeight.ExtraBold,
-                        color = RoyalPurpleBright
+                        color = SkyHighlight
                     )
                 )
             }

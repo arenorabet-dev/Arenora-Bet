@@ -31,13 +31,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Redeem
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -93,8 +90,6 @@ import com.example.data.ArenoraFirestoreRepository
 import com.example.data.DisposableEmailDomains
 import com.example.ui.ArenoraViewModel
 import com.example.ui.auth.createAccountWithEmailPassword
-import com.example.ui.auth.reloadAndRefreshToken
-import com.example.ui.auth.resendVerificationEmail
 import com.example.ui.auth.sendPasswordReset
 import com.example.ui.auth.signInWithEmailPassword
 import com.example.ui.components.InfoNoticeBanner
@@ -112,10 +107,8 @@ import com.example.ui.theme.EmeraldWin
 import com.example.ui.theme.GoldHighlight
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianDeep
-import com.example.ui.theme.ObsidianViolet
-import com.example.ui.theme.RoyalPurple
-import com.example.ui.theme.RoyalPurpleBright
-import com.example.ui.theme.RoyalPurpleContainer
+import com.example.ui.theme.SkyContainer
+import com.example.ui.theme.SkyInfo
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
@@ -129,7 +122,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
 private enum class AuthTab(val label: String) {
-    LOGIN("Login"),
+    LOGIN("Sign In"),
     SIGNUP("Create Account")
 }
 
@@ -141,16 +134,16 @@ private sealed interface RefValidationState {
 }
 
 @Composable
-private fun gamingFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = GoldHighlight,
+private fun proFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = AmberGold,
     unfocusedBorderColor = SlateBorder,
     errorBorderColor = CrimsonAlert,
     focusedLabelColor = GoldHighlight,
     unfocusedLabelColor = TextSecondary,
     focusedLeadingIconColor = GoldHighlight,
     unfocusedLeadingIconColor = TextSecondary,
-    focusedContainerColor = ObsidianDeep.copy(alpha = 0.72f),
-    unfocusedContainerColor = ObsidianDeep.copy(alpha = 0.48f),
+    focusedContainerColor = ObsidianDeep.copy(alpha = 0.8f),
+    unfocusedContainerColor = ObsidianDeep.copy(alpha = 0.55f),
     cursorColor = GoldHighlight
 )
 
@@ -253,7 +246,7 @@ fun AuthScreen(
                         onValueChange = { resetEmail = it.trim().take(120) },
                         label = { Text("Email Address") },
                         singleLine = true,
-                        colors = gamingFieldColors(),
+                        colors = proFieldColors(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         modifier = Modifier.fillMaxWidth().testTag("forgot_email_input")
                     )
@@ -300,62 +293,62 @@ fun AuthScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(ObsidianViolet, ObsidianBg, ObsidianDeep)
+                    colors = listOf(ObsidianDeep, ObsidianBg, Color(0xFF0C121D))
                 )
             ),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Subtle Gaming HUD Grid & Royal Glow Backdrop
+        // Precision Tactical HUD Grid (Zero purple)
         Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        RoyalPurple.copy(alpha = 0.28f),
-                        AmberGold.copy(alpha = 0.08f),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * 0.5f, size.height * 0.14f),
-                    radius = size.width * 0.72f
-                ),
-                radius = size.width * 0.72f,
-                center = Offset(size.width * 0.5f, size.height * 0.14f)
-            )
-            val step = 52.dp.toPx()
+            val step = 48.dp.toPx()
+            var x = 0f
+            while (x < size.width) {
+                drawLine(
+                    color = SlateBorder.copy(alpha = 0.14f),
+                    start = Offset(x, 0f),
+                    end = Offset(x, size.height),
+                    strokeWidth = 1f
+                )
+                x += step
+            }
             var y = 0f
             while (y < size.height * 0.45f) {
                 drawLine(
-                    color = RoyalPurpleBright.copy(alpha = 0.05f),
+                    color = SlateBorder.copy(alpha = 0.14f),
                     start = Offset(0f, y),
                     end = Offset(size.width, y),
                     strokeWidth = 1f
                 )
                 y += step
             }
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        AmberGold.copy(alpha = 0.14f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.5f, size.height * 0.14f),
+                    radius = size.width * 0.65f
+                ),
+                radius = size.width * 0.65f,
+                center = Offset(size.width * 0.5f, size.height * 0.14f)
+            )
         }
 
         Column(
             modifier = Modifier
-                .widthIn(max = 560.dp)
+                .widthIn(max = 540.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Pro Esports Crest Showcase
+            // Sharp Pro-Developer Arena Hero Header
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = Color(0xFF120C22),
-                border = BorderStroke(
-                    width = 1.dp,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            GoldHighlight.copy(alpha = 0.65f),
-                            RoyalPurpleBright.copy(alpha = 0.5f),
-                            AmberGold.copy(alpha = 0.4f)
-                        )
-                    )
-                ),
+                shape = RoundedCornerShape(18.dp),
+                color = SlateSurface,
+                border = BorderStroke(1.dp, SlateBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
@@ -363,7 +356,7 @@ fun AuthScreen(
                         painter = painterResource(id = R.drawable.img_hero_arena),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        alpha = 0.22f,
+                        alpha = 0.16f,
                         modifier = Modifier.matchParentSize()
                     )
                     Box(
@@ -372,8 +365,8 @@ fun AuthScreen(
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color(0xFF190C2E).copy(alpha = 0.65f),
-                                        Color(0xFF0C0916).copy(alpha = 0.94f)
+                                        ObsidianDeep.copy(alpha = 0.72f),
+                                        SlateSurface.copy(alpha = 0.94f)
                                     )
                                 )
                             )
@@ -382,26 +375,25 @@ fun AuthScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 18.dp),
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        // Top Tactical Tag Row
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            GamingMiniTag(
-                                text = "TOURNAMENTS",
+                            ArenaModeChip(
+                                text = "FREE FIRE",
                                 accent = GoldHighlight,
                                 bg = AmberContainer.copy(alpha = 0.7f)
                             )
-                            GamingMiniTag(
+                            ArenaModeChip(
                                 text = "BIG / SMALL",
-                                accent = RoyalPurpleBright,
-                                bg = RoyalPurpleContainer.copy(alpha = 0.85f)
+                                accent = SkyInfo,
+                                bg = SkyContainer.copy(alpha = 0.7f)
                             )
-                            GamingMiniTag(
-                                text = "GALI / DISAWAR",
+                            ArenaModeChip(
+                                text = "COLOR WIN",
                                 accent = EmeraldHighlight,
                                 bg = EmeraldContainer.copy(alpha = 0.7f)
                             )
@@ -409,80 +401,58 @@ fun AuthScreen(
 
                         Spacer(Modifier.height(14.dp))
 
-                        // Glowing Crest Emblem (Zero white corners)
-                        Box(
-                            modifier = Modifier.size(116.dp),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(
-                                            GoldHighlight.copy(alpha = 0.36f),
-                                            RoyalPurple.copy(alpha = 0.28f),
-                                            Color.Transparent
-                                        )
-                                    )
+                            Surface(
+                                shape = CircleShape,
+                                color = ObsidianDeep,
+                                border = BorderStroke(1.5.dp, AmberGold.copy(alpha = 0.75f)),
+                                modifier = Modifier.size(84.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.arenora_icon),
+                                    contentDescription = "Arenora Bet Logo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
                                 )
                             }
-                            Image(
-                                painter = painterResource(id = R.drawable.arenora_icon),
-                                contentDescription = "Arenora Bet Crest Logo",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(106.dp)
-                            )
-                        }
-
-                        Spacer(Modifier.height(8.dp))
-
-                        Text(
-                            text = "ARENORA BET",
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 1.6.sp
-                            ),
-                            color = GoldHighlight
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Free Fire Custom Rooms • Real INR Rewards",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = TextPrimary.copy(alpha = 0.88f),
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.62f)
-                                .height(1.5.dp)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            RoyalPurpleBright,
-                                            GoldHighlight,
-                                            RoyalPurpleBright,
-                                            Color.Transparent
-                                        )
-                                    )
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "ARENORA BET",
+                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = 1.4.sp
+                                    ),
+                                    color = GoldHighlight
                                 )
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "100% Manual UPI QR / UTR • Instant Match Lobby Access",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
-                            textAlign = TextAlign.Center
-                        )
+                                Text(
+                                    text = "Free Fire Custom Rooms • Real INR Rewards",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TextPrimary
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "UPI / Crypto Deposits • Direct Bank & UPI Withdrawals",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            // Segmented Esports Lobby Mode Switcher
+            // Sharp Segmented Auth Switcher
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF140E24),
-                border = BorderStroke(1.dp, RoyalPurple.copy(alpha = 0.55f)),
+                color = SlateSurface,
+                border = BorderStroke(1.dp, SlateBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -495,18 +465,11 @@ fun AuthScreen(
                         val selected = activeTab == tab
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = Color.Transparent,
+                            color = if (selected) AmberGold else Color.Transparent,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    brush = if (selected) {
-                                        Brush.horizontalGradient(listOf(AmberGold, GoldHighlight))
-                                    } else {
-                                        Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
-                                    }
-                                )
                                 .clickable {
                                     textToolbar.hide()
                                     focusManager.clearFocus(force = true)
@@ -530,7 +493,7 @@ fun AuthScreen(
                                     text = tab.label.uppercase(),
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = 0.8.sp
+                                        letterSpacing = 0.7.sp
                                     ),
                                     color = if (selected) ObsidianDeep else TextSecondary
                                 )
@@ -542,9 +505,9 @@ fun AuthScreen(
 
             if (activeTab == AuthTab.LOGIN) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = SlateCard,
-                    border = BorderStroke(1.dp, GoldHighlight.copy(alpha = 0.32f)),
+                    border = BorderStroke(1.dp, SlateBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -554,7 +517,7 @@ fun AuthScreen(
                                 .height(3.dp)
                                 .background(
                                     Brush.horizontalGradient(
-                                        listOf(RoyalPurple, GoldHighlight, EmeraldWin)
+                                        listOf(AmberGold, GoldHighlight, EmeraldWin)
                                     )
                                 )
                         )
@@ -569,38 +532,27 @@ fun AuthScreen(
                                         text = "PLAYER SIGN IN",
                                         style = MaterialTheme.typography.titleLarge.copy(
                                             fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = 0.8.sp
+                                            letterSpacing = 0.6.sp
                                         ),
-                                        color = GoldHighlight
+                                        color = TextPrimary
                                     )
                                     Text(
-                                        text = "Enter your verified arena credentials",
+                                        text = "Instant access to tournaments, games & INR wallet",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
                                 }
                                 Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = RoyalPurpleContainer,
-                                    border = BorderStroke(1.dp, RoyalPurpleBright.copy(alpha = 0.45f))
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = EmeraldContainer.copy(alpha = 0.65f),
+                                    border = BorderStroke(1.dp, EmeraldWin.copy(alpha = 0.5f))
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Security,
-                                            contentDescription = null,
-                                            tint = RoyalPurpleBright,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            text = "VERIFIED",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = RoyalPurpleBright
-                                        )
-                                    }
+                                    Text(
+                                        text = "LIVE INR",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = EmeraldHighlight,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
                                 }
                             }
 
@@ -609,12 +561,12 @@ fun AuthScreen(
                             OutlinedTextField(
                                 value = loginEmail,
                                 onValueChange = { loginEmail = it.take(120) },
-                                label = { Text("Registered Email Address") },
+                                label = { Text("Email Address") },
                                 leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
-                                colors = gamingFieldColors(),
+                                colors = proFieldColors(),
                                 modifier = Modifier.fillMaxWidth().testTag("login_email_input")
                             )
                             Spacer(Modifier.height(12.dp))
@@ -622,7 +574,7 @@ fun AuthScreen(
                             OutlinedTextField(
                                 value = loginPassword,
                                 onValueChange = { loginPassword = it.take(72) },
-                                label = { Text("Arena Password") },
+                                label = { Text("Password") },
                                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
                                 trailingIcon = {
                                     IconButton(onClick = { loginPasswordVisible = !loginPasswordVisible }) {
@@ -636,7 +588,7 @@ fun AuthScreen(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
-                                colors = gamingFieldColors(),
+                                colors = proFieldColors(),
                                 modifier = Modifier.fillMaxWidth().testTag("login_password_input")
                             )
 
@@ -652,7 +604,7 @@ fun AuthScreen(
                                         activeTab = AuthTab.SIGNUP
                                     }
                                 ) {
-                                    Text("New Player? Join Now", color = RoyalPurpleBright, style = MaterialTheme.typography.labelMedium)
+                                    Text("New Player? Join Now", color = SkyInfo, style = MaterialTheme.typography.labelMedium)
                                 }
                                 TextButton(
                                     onClick = {
@@ -718,7 +670,7 @@ fun AuthScreen(
                                 if (isSubmitting) {
                                     CircularProgressIndicator(Modifier.size(20.dp), color = ObsidianDeep, strokeWidth = 2.dp)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("ENTERING ARENA...", fontWeight = FontWeight.ExtraBold)
+                                    Text("SIGNING IN...", fontWeight = FontWeight.ExtraBold)
                                 } else {
                                     Icon(Icons.Default.Bolt, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
@@ -736,9 +688,9 @@ fun AuthScreen(
                 }
             } else {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = SlateCard,
-                    border = BorderStroke(1.dp, RoyalPurpleBright.copy(alpha = 0.42f)),
+                    border = BorderStroke(1.dp, SlateBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -748,7 +700,7 @@ fun AuthScreen(
                                 .height(3.dp)
                                 .background(
                                     Brush.horizontalGradient(
-                                        listOf(EmeraldWin, RoyalPurpleBright, GoldHighlight)
+                                        listOf(EmeraldWin, SkyInfo, GoldHighlight)
                                     )
                                 )
                         )
@@ -763,36 +715,36 @@ fun AuthScreen(
                                         text = "CREATE PLAYER PASS",
                                         style = MaterialTheme.typography.titleLarge.copy(
                                             fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = 0.8.sp
+                                            letterSpacing = 0.6.sp
                                         ),
-                                        color = GoldHighlight
+                                        color = TextPrimary
                                     )
                                     Text(
-                                        text = "Real email + unique +91 mobile required for INR payouts",
+                                        text = "No email confirmation delay — start playing immediately",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
                                 }
                                 Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = EmeraldContainer.copy(alpha = 0.7f),
-                                    border = BorderStroke(1.dp, EmeraldWin.copy(alpha = 0.55f))
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = SkyContainer.copy(alpha = 0.65f),
+                                    border = BorderStroke(1.dp, SkyInfo.copy(alpha = 0.5f))
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
                                             Icons.Default.SportsEsports,
                                             contentDescription = null,
-                                            tint = EmeraldHighlight,
+                                            tint = SkyInfo,
                                             modifier = Modifier.size(13.dp)
                                         )
                                         Spacer(Modifier.width(4.dp))
                                         Text(
                                             text = "INR WALLET",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = EmeraldHighlight
+                                            color = SkyInfo
                                         )
                                     }
                                 }
@@ -805,11 +757,11 @@ fun AuthScreen(
                             OutlinedTextField(
                                 value = fullName,
                                 onValueChange = { fullName = it.take(50) },
-                                label = { Text("Full Name (2-50 chars, as per PAN)") },
+                                label = { Text("Full Name (2-50 chars)") },
                                 leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
-                                colors = gamingFieldColors(),
+                                colors = proFieldColors(),
                                 modifier = Modifier.fillMaxWidth().testTag("signup_name_input")
                             )
                             Spacer(Modifier.height(10.dp))
@@ -817,7 +769,7 @@ fun AuthScreen(
                             OutlinedTextField(
                                 value = signupEmail,
                                 onValueChange = { signupEmail = it.trim().take(120) },
-                                label = { Text("Real Email Address (No temp mail)") },
+                                label = { Text("Email Address") },
                                 leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
                                 isError = emailValidationError != null,
                                 supportingText = emailValidationError?.let { msg ->
@@ -826,7 +778,7 @@ fun AuthScreen(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
-                                colors = gamingFieldColors(),
+                                colors = proFieldColors(),
                                 modifier = Modifier.fillMaxWidth().testTag("signup_email_input")
                             )
 
@@ -851,7 +803,7 @@ fun AuthScreen(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
-                                colors = gamingFieldColors(),
+                                colors = proFieldColors(),
                                 modifier = Modifier.fillMaxWidth().testTag("signup_password_input")
                             )
                             Spacer(Modifier.height(6.dp))
@@ -876,7 +828,7 @@ fun AuthScreen(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
-                                colors = gamingFieldColors(),
+                                colors = proFieldColors(),
                                 modifier = Modifier.fillMaxWidth().testTag("signup_phone_input")
                             )
                             Spacer(Modifier.height(8.dp))
@@ -898,7 +850,7 @@ fun AuthScreen(
                                 },
                                 supportingText = {
                                     when (val st = refState) {
-                                        is RefValidationState.Valid -> Text("Valid invite code! Reward unlocks after verification & qualifying step.", color = EmeraldHighlight)
+                                        is RefValidationState.Valid -> Text("Valid invite code! Reward unlocks after qualifying action.", color = EmeraldHighlight)
                                         is RefValidationState.Invalid -> Text(st.message, color = CrimsonAlert)
                                         RefValidationState.Checking -> Text("Checking referral code...", color = TextSecondary)
                                         RefValidationState.Idle -> Text("Cannot be added or changed after signup.", color = TextSecondary)
@@ -907,7 +859,7 @@ fun AuthScreen(
                                 isError = refState is RefValidationState.Invalid,
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
-                                colors = gamingFieldColors(),
+                                colors = proFieldColors(),
                                 modifier = Modifier.fillMaxWidth().testTag("signup_referral_input")
                             )
 
@@ -1003,7 +955,7 @@ fun AuthScreen(
                                             )
                                             profileRes.onSuccess {
                                                 isSubmitting = false
-                                                onAuthSuccess("Verification email sent to $cleanEmail. Verify before logging in.")
+                                                onAuthSuccess("Player account ready! Welcome to Arenora Bet.")
                                             }.onFailure { err ->
                                                 runCatching { createdUser.delete().await() }
                                                 Firebase.auth.signOut()
@@ -1024,12 +976,12 @@ fun AuthScreen(
                                 if (isSubmitting) {
                                     CircularProgressIndicator(Modifier.size(20.dp), color = ObsidianDeep, strokeWidth = 2.dp)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("CREATING PLAYER PASS...", fontWeight = FontWeight.ExtraBold)
+                                    Text("CREATING PLAYER ACCOUNT...", fontWeight = FontWeight.ExtraBold)
                                 } else {
                                     Icon(Icons.Default.PersonAdd, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "CREATE ACCOUNT & VERIFY EMAIL",
+                                        text = "CREATE PLAYER ACCOUNT",
                                         style = MaterialTheme.typography.titleSmall.copy(
                                             fontWeight = FontWeight.ExtraBold,
                                             letterSpacing = 0.6.sp
@@ -1051,15 +1003,15 @@ fun AuthScreen(
 }
 
 @Composable
-private fun GamingMiniTag(
+private fun ArenaModeChip(
     text: String,
     accent: Color,
     bg: Color
 ) {
     Surface(
-        shape = CircleShape,
+        shape = RoundedCornerShape(8.dp),
         color = bg,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f))
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
     ) {
         Text(
             text = text,
@@ -1068,7 +1020,7 @@ private fun GamingMiniTag(
                 letterSpacing = 0.6.sp
             ),
             color = accent,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
         )
     }
 }
@@ -1079,7 +1031,7 @@ private fun SectionStepLabel(title: String) {
         Box(
             modifier = Modifier
                 .size(width = 3.dp, height = 14.dp)
-                .background(GoldHighlight, RoundedCornerShape(2.dp))
+                .background(AmberGold, RoundedCornerShape(2.dp))
         )
         Spacer(Modifier.width(6.dp))
         Text(
@@ -1088,106 +1040,8 @@ private fun SectionStepLabel(title: String) {
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.9.sp
             ),
-            color = RoyalPurpleBright
+            color = SkyInfo
         )
-    }
-}
-
-@Composable
-fun EmailVerificationGateScreen(
-    email: String,
-    onVerified: () -> Unit,
-    onSignOut: () -> Unit,
-    onFeedback: (String, Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val scope = rememberCoroutineScope()
-    var isBusy by remember { mutableStateOf(false) }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(ObsidianBg)
-            .padding(20.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        ObsidianCard(
-            borderColor = AmberGold.copy(alpha = 0.6f),
-            modifier = Modifier.widthIn(max = 500.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.MarkEmailRead,
-                contentDescription = "Verify Email",
-                tint = AmberGold,
-                modifier = Modifier.size(44.dp)
-            )
-            Spacer(Modifier.height(12.dp))
-            Text("Verify Your Email Address", style = MaterialTheme.typography.headlineSmall, color = GoldHighlight)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "A verification link was sent to $email. Unverified accounts cannot access tournaments, wallet deposits, or referral rewards.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary
-            )
-            Spacer(Modifier.height(16.dp))
-            Button(
-                onClick = {
-                    isBusy = true
-                    scope.launch {
-                        val res = reloadAndRefreshToken()
-                        isBusy = false
-                        res.onSuccess { verified ->
-                            if (verified) {
-                                onFeedback("Email verified! Welcome to Arenora.", false)
-                                onVerified()
-                            } else {
-                                onFeedback("Not verified yet. Open the link in your inbox (check spam) first.", true)
-                            }
-                        }.onFailure { err ->
-                            onFeedback(err.localizedMessage ?: "Failed to refresh verification status.", true)
-                        }
-                    }
-                },
-                enabled = !isBusy,
-                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("verify_refresh_btn"),
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldWin, contentColor = ObsidianDeep)
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("I've Verified — Refresh", fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = {
-                    isBusy = true
-                    scope.launch {
-                        val res = resendVerificationEmail()
-                        isBusy = false
-                        res.onSuccess {
-                            onFeedback("Verification email re-sent to $email.", false)
-                        }.onFailure { err ->
-                            onFeedback(err.localizedMessage ?: "Could not resend email.", true)
-                        }
-                    }
-                },
-                enabled = !isBusy,
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("verify_resend_btn")
-            ) {
-                Icon(Icons.Default.Email, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Resend Verification Email")
-            }
-            Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onSignOut,
-                enabled = !isBusy,
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("verify_signout_btn")
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Back to Login")
-            }
-        }
     }
 }
 
@@ -1238,11 +1092,11 @@ fun OnboardingGateScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = AmberGold)
                     Spacer(Modifier.width(8.dp))
-                    Text("Complete Player Compliance", style = MaterialTheme.typography.titleLarge)
+                    Text("Complete Player Profile", style = MaterialTheme.typography.titleLarge)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Verified as $email. Complete your profile and jurisdiction declaration to activate your INR wallet.",
+                    text = "Signed in as $email. Complete your profile and jurisdiction declaration to activate your INR wallet.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
@@ -1251,7 +1105,7 @@ fun OnboardingGateScreen(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(50) },
-                    label = { Text("Full Name (as per PAN / Bank)") },
+                    label = { Text("Full Name") },
                     leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("onboard_name_input")

@@ -50,9 +50,7 @@ suspend fun createAccountWithEmailPassword(
                 .setDisplayName(fullName.trim())
                 .build()
             user.updateProfile(profileUpdates).await()
-        }
-        runCatching {
-            user.sendEmailVerification().await()
+            user.getIdToken(true).await()
         }
         Result.success(user)
     } catch (e: Exception) {
@@ -64,29 +62,6 @@ suspend fun sendPasswordReset(email: String): Result<Unit> {
     return try {
         Firebase.auth.sendPasswordResetEmail(email.trim()).await()
         Result.success(Unit)
-    } catch (e: Exception) {
-        Result.failure(IllegalStateException(mapAuthExceptionMessage(e)))
-    }
-}
-
-suspend fun resendVerificationEmail(): Result<Unit> {
-    return try {
-        val user = Firebase.auth.currentUser
-            ?: return Result.failure(IllegalStateException("No active signed-in session."))
-        user.sendEmailVerification().await()
-        Result.success(Unit)
-    } catch (e: Exception) {
-        Result.failure(IllegalStateException(mapAuthExceptionMessage(e)))
-    }
-}
-
-suspend fun reloadAndRefreshToken(): Result<Boolean> {
-    return try {
-        val user = Firebase.auth.currentUser
-            ?: return Result.failure(IllegalStateException("Session expired. Please log in again."))
-        user.reload().await()
-        user.getIdToken(true).await()
-        Result.success(user.isEmailVerified)
     } catch (e: Exception) {
         Result.failure(IllegalStateException(mapAuthExceptionMessage(e)))
     }
