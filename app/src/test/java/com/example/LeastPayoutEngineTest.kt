@@ -35,6 +35,18 @@ class LeastPayoutEngineTest {
     }
 
     @Test
+    fun bigSmallColorBetsIncludedInLiability() {
+        val entries = listOf(
+            GameEntry(id = "1", roundId = "r2", gameType = "BIG_SMALL", selection = "JADE", stake = 100.0, potentialPayout = 200.0, status = "OPEN"),
+            GameEntry(id = "2", roundId = "r2", gameType = "BIG_SMALL", selection = "VIOLET", stake = 100.0, potentialPayout = 450.0, status = "OPEN"),
+            GameEntry(id = "3", roundId = "r2", gameType = "BIG_SMALL", selection = "CYAN", stake = 50.0, potentialPayout = 100.0, status = "OPEN")
+        )
+        val summary = LeastPayoutEngine.summarizeRoundPool("BIG_SMALL", entries, randomSeed = 0)
+        assertEquals(100.0, summary.leastPayoutAmount, 0.01) // even non-0 digits (2,4,6,8) only owe CYAN = 100
+        assertTrue(summary.leastPayoutOutcome in listOf("2", "4", "6", "8"))
+    }
+
+    @Test
     fun numberDrawLeastPayoutPicksZeroLiabilityUnbetJodi() {
         val entries = listOf(
             GameEntry(id = "1", roundId = "g1", gameType = "NUMBER_DRAW", selection = "07", stake = 100.0, potentialPayout = 9000.0, status = "OPEN"),

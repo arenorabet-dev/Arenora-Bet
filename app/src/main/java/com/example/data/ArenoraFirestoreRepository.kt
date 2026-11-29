@@ -586,7 +586,6 @@ class ArenoraFirestoreRepository(
             val shortDayFmt = SimpleDateFormat("ddMMM", Locale.US).apply { timeZone = ist }
 
             if (bigSmallEnabled) {
-                val periodMs = 180_000L // 3-minute live period
                 val cal = Calendar.getInstance(ist).apply {
                     timeInMillis = nowMs
                     set(Calendar.HOUR_OF_DAY, 0)
@@ -596,33 +595,42 @@ class ArenoraFirestoreRepository(
                 }
                 val midnightMs = cal.timeInMillis
                 val elapsedTodayMs = (nowMs - midnightMs).coerceAtLeast(0L)
-                val slotIndex = (elapsedTodayMs / periodMs) + 1L
-                val slotEndMs = midnightMs + (slotIndex * periodMs)
                 val dayKey = dayFmt.format(Date(nowMs))
-                val bsDocId = "BS_${dayKey}_${slotIndex}"
-                val periodCode = "BS-${dayKey.takeLast(4)}-${slotIndex.toString().padStart(3, '0')}"
 
-                val bsRef = db.collection("game_rounds").document(bsDocId)
-                val existingBs = bsRef.get().await()
-                if (!existingBs.exists()) {
-                    bsRef.set(
-                        mapOf(
-                            "gameType" to "BIG_SMALL",
-                            "market" to "BIG_SMALL",
-                            "title" to "Big / Small 3-Min Arena",
-                            "periodCode" to periodCode,
-                            "status" to "OPEN",
-                            "settlementMode" to "MANUAL",
-                            "payoutMultiplier" to 1.95,
-                            "singleNumberMultiplier" to 9.0,
-                            "winningOutcome" to "",
-                            "minStake" to 10.0,
-                            "maxStake" to 10000.0,
-                            "endsAtMillis" to slotEndMs,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
+                data class BsVariant(val periodMs: Long, val idPrefix: String, val market: String, val title: String, val codeTag: String)
+                val variants = listOf(
+                    BsVariant(60_000L, "BS_1M", "BS_1M", "Arena Big/Small 1Min", "01"),
+                    BsVariant(180_000L, "BS", "BS_3M", "Arena Big/Small 3Min", "03"),
+                    BsVariant(300_000L, "BS_5M", "BS_5M", "Arena Big/Small 5Min", "05"),
+                    BsVariant(600_000L, "BS_10M", "BS_10M", "Arena Big/Small 10Min", "10")
+                )
+
+                variants.forEach { v ->
+                    val slotIndex = (elapsedTodayMs / v.periodMs) + 1L
+                    val slotEndMs = midnightMs + (slotIndex * v.periodMs)
+                    val docId = "${v.idPrefix}_${dayKey}_${slotIndex}"
+                    val periodCode = "${dayKey}${v.codeTag}${slotIndex.toString().padStart(4, '0')}"
+                    val ref = db.collection("game_rounds").document(docId)
+                    if (!ref.get().await().exists()) {
+                        ref.set(
+                            mapOf(
+                                "gameType" to "BIG_SMALL",
+                                "market" to v.market,
+                                "title" to v.title,
+                                "periodCode" to periodCode,
+                                "status" to "OPEN",
+                                "settlementMode" to "MANUAL",
+                                "payoutMultiplier" to 1.95,
+                                "singleNumberMultiplier" to 9.0,
+                                "winningOutcome" to "",
+                                "minStake" to 10.0,
+                                "maxStake" to 10000.0,
+                                "endsAtMillis" to slotEndMs,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
                 }
             }
 
@@ -749,8 +757,9 @@ class ArenoraFirestoreRepository(
 
                 val normalizedSelection = when (gameType) {
                     "BIG_SMALL" -> {
-                        require(cleanRaw == "BIG" || cleanRaw == "SMALL" || (cleanRaw.length == 1 && cleanRaw[0].isDigit())) {
-                            "Choose BIG, SMALL, or a single number (0–9)."
+                        val validBs = setOf("BIG", "SMALL", "JADE", "VIOLET", "CYAN")
+                        require(cleanRaw in validBs || (cleanRaw.length == 1 && cleanRaw[0].isDigit())) {
+                            "Choose BIG, SMALL, JADE, VIOLET, CYAN, or a single number (0–9)."
                         }
                         cleanRaw
                     }
@@ -761,8 +770,13 @@ class ArenoraFirestoreRepository(
                     }
                 }
 
-                val effectiveMultiplier = if (gameType == "BIG_SMALL" && normalizedSelection.length == 1 && normalizedSelection[0].isDigit()) {
-                    singleDigitMultiplier
+                val effectiveMultiplier = if (gameType == "BIG_SMALL") {
+                    when {
+                        normalizedSelection.length == 1 && normalizedSelection[0].isDigit() -> singleDigitMultiplier
+                        normalizedSelection == "VIOLET" -> 4.5
+                        normalizedSelection == "JADE" || normalizedSelection == "CYAN" -> 2.0
+                        else -> baseMultiplier
+                    }
                 } else {
                     baseMultiplier
                 }
@@ -1967,16 +1981,24 @@ class ArenoraFirestoreRepository(
                 }
                 settledOutcomeLabel = cleanOutcome
 
-                val bigOrSmallSize = if (gameType == "BIG_SMALL" && cleanOutcome.length == 1 && cleanOutcome[0].isDigit()) {
-                    if (cleanOutcome.toInt() >= 5) "BIG" else "SMALL"
-                } else if (cleanOutcome == "BIG" || cleanOutcome == "SMALL") {
-                    cleanOutcome
-                } else ""
+                val digitOutcome = if (gameType == "BIG_SMALL" && cleanOutcome.length == 1 && cleanOutcome[0].isDigit()) {
+                    cleanOutcome.toInt()
+                } else null
+                val bigOrSmallSize = when {
+                    digitOutcome != null -> if (digitOutcome >= 5) "BIG" else "SMALL"
+                    cleanOutcome == "BIG" || cleanOutcome == "SMALL" -> cleanOutcome
+                    else -> ""
+                }
+                val colorParityKey = digitOutcome?.let { if (it % 2 == 1) "JADE" else "CYAN" } ?: ""
+                val isVioletDigit = digitOutcome == 0 || digitOutcome == 5
 
                 fun isWinningSelection(selection: String): Boolean {
                     val sel = selection.trim().uppercase()
                     if (gameType == "BIG_SMALL") {
-                        return sel == cleanOutcome || (bigOrSmallSize.isNotEmpty() && sel == bigOrSmallSize)
+                        return sel == cleanOutcome ||
+                            (bigOrSmallSize.isNotEmpty() && sel == bigOrSmallSize) ||
+                            (colorParityKey.isNotEmpty() && sel == colorParityKey) ||
+                            (isVioletDigit && sel == "VIOLET")
                     }
                     return sel.padStart(2, '0') == cleanOutcome
                 }

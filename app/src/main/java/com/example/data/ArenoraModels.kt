@@ -395,9 +395,14 @@ object LeastPayoutEngine {
             if (gameType == "BIG_SMALL") {
                 val digit = outcome.toInt()
                 val sizeKey = if (digit >= 5) "BIG" else "SMALL"
+                val parityColorKey = if (digit % 2 == 1) "JADE" else "CYAN"
+                val isViolet = (digit == 0 || digit == 5)
                 val matching = openEntries.filter { e ->
                     val sel = e.selection.trim().uppercase()
-                    sel == outcome || sel == sizeKey
+                    sel == outcome ||
+                        sel == sizeKey ||
+                        sel == parityColorKey ||
+                        (isViolet && sel == "VIOLET")
                 }
                 val direct = stakeBySel[outcome] ?: 0.0
                 val totalPay = matching.sumOf { it.potentialPayout }

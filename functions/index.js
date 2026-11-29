@@ -195,12 +195,15 @@ exports.adminSettleGameRound = onCall(async (request) => {
       let minLiability = Infinity;
       let tied = [];
       for (const cand of candidates) {
-        const candSize = gameType === "BIG_SMALL" ? (parseInt(cand, 10) >= 5 ? "BIG" : "SMALL") : "";
+        const candNum = gameType === "BIG_SMALL" ? parseInt(cand, 10) : -1;
+        const candSize = gameType === "BIG_SMALL" ? (candNum >= 5 ? "BIG" : "SMALL") : "";
+        const candParity = gameType === "BIG_SMALL" ? (candNum % 2 === 1 ? "JADE" : "CYAN") : "";
+        const candViolet = gameType === "BIG_SMALL" && (candNum === 0 || candNum === 5);
         let totalPay = 0;
         for (const doc of openDocs) {
           const sel = String(doc.data().selection || "").trim().toUpperCase();
           const hit = gameType === "BIG_SMALL"
-            ? (sel === cand || sel === candSize)
+            ? (sel === cand || sel === candSize || sel === candParity || (candViolet && sel === "VIOLET"))
             : (sel.padStart(2, "0") === cand);
           if (hit) totalPay += Number(doc.data().potentialPayout || 0);
         }
@@ -216,14 +219,21 @@ exports.adminSettleGameRound = onCall(async (request) => {
 
     let cleanOutcome = rawOutcome;
     let sizeMatch = "";
+    let colorParityMatch = "";
+    let violetMatch = false;
 
     if (gameType === "BIG_SMALL") {
       if (/^[0-9]$/.test(rawOutcome)) {
-        sizeMatch = parseInt(rawOutcome, 10) >= 5 ? "BIG" : "SMALL";
+        const d = parseInt(rawOutcome, 10);
+        sizeMatch = d >= 5 ? "BIG" : "SMALL";
+        colorParityMatch = d % 2 === 1 ? "JADE" : "CYAN";
+        violetMatch = d === 0 || d === 5;
       } else if (rawOutcome === "BIG" || rawOutcome === "SMALL") {
         sizeMatch = rawOutcome;
+      } else if (rawOutcome === "JADE" || rawOutcome === "CYAN" || rawOutcome === "VIOLET") {
+        colorParityMatch = rawOutcome;
       } else {
-        throw new HttpsError("invalid-argument", "Big/Small requires 0-9, BIG, or SMALL.");
+        throw new HttpsError("invalid-argument", "Big/Small requires 0-9, BIG, SMALL, JADE, CYAN, or VIOLET.");
       }
     } else {
       const digits = rawOutcome.replace(/\D/g, "");
@@ -237,7 +247,10 @@ exports.adminSettleGameRound = onCall(async (request) => {
     const isWin = (sel) => {
       const s = String(sel || "").trim().toUpperCase();
       if (gameType === "BIG_SMALL") {
-        return s === cleanOutcome || (sizeMatch && s === sizeMatch);
+        return s === cleanOutcome ||
+          (sizeMatch && s === sizeMatch) ||
+          (colorParityMatch && s === colorParityMatch) ||
+          (violetMatch && s === "VIOLET");
       }
       return s.padStart(2, "0") === cleanOutcome;
     };

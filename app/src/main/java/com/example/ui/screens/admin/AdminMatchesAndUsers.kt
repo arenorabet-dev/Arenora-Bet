@@ -536,6 +536,12 @@ private fun AdminRoundPoolCard(
                 val bigCnt = poolSummary.ticketsBySelection["BIG"] ?: 0
                 val smallStake = poolSummary.stakeBySelection["SMALL"] ?: 0.0
                 val smallCnt = poolSummary.ticketsBySelection["SMALL"] ?: 0
+                val jadeStake = poolSummary.stakeBySelection["JADE"] ?: 0.0
+                val jadeCnt = poolSummary.ticketsBySelection["JADE"] ?: 0
+                val violetStake = poolSummary.stakeBySelection["VIOLET"] ?: 0.0
+                val violetCnt = poolSummary.ticketsBySelection["VIOLET"] ?: 0
+                val cyanStake = poolSummary.stakeBySelection["CYAN"] ?: 0.0
+                val cyanCnt = poolSummary.ticketsBySelection["CYAN"] ?: 0
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Surface(
@@ -560,6 +566,45 @@ private fun AdminRoundPoolCard(
                             Text("SMALL (0–4)", style = MaterialTheme.typography.labelMedium, color = SkyInfo)
                             Text(formatInr(smallStake), style = TabularNumberStyle.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
                             Text("$smallCnt ticket(s)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        color = SlateCard,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, EmeraldWin.copy(alpha = 0.4f)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text("JADE (Odd)", style = MaterialTheme.typography.labelSmall, color = EmeraldHighlight)
+                            Text(formatInr(jadeStake), style = TabularNumberStyle.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
+                            Text("$jadeCnt ticket(s)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                    }
+                    Surface(
+                        color = SlateCard,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, RoyalPurpleBright.copy(alpha = 0.45f)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text("VIOLET (0,5)", style = MaterialTheme.typography.labelSmall, color = RoyalPurpleBright)
+                            Text(formatInr(violetStake), style = TabularNumberStyle.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
+                            Text("$violetCnt ticket(s)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                    }
+                    Surface(
+                        color = SlateCard,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, SkyInfo.copy(alpha = 0.4f)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text("CYAN (Even)", style = MaterialTheme.typography.labelSmall, color = SkyInfo)
+                            Text(formatInr(cyanStake), style = TabularNumberStyle.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
+                            Text("$cyanCnt ticket(s)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                         }
                     }
                 }

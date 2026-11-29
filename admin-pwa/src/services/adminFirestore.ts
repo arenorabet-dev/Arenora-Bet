@@ -354,8 +354,8 @@ export async function settleGameRound(
     const gameType = String(roundSnap.get("gameType") || "BIG_SMALL");
     let cleanOutcome = raw;
     if (gameType === "BIG_SMALL") {
-      if (!(/^[0-9]$/.test(raw) || raw === "BIG" || raw === "SMALL")) {
-        throw new Error("For Big/Small, enter a digit (0-9), BIG, or SMALL.");
+      if (!(/^[0-9]$/.test(raw) || ["BIG", "SMALL", "JADE", "CYAN", "VIOLET"].includes(raw))) {
+        throw new Error("For Big/Small, enter a digit (0-9), BIG, SMALL, JADE, CYAN, or VIOLET.");
       }
     } else {
       const digits = raw.replace(/\D/g, "");
@@ -366,19 +366,34 @@ export async function settleGameRound(
     }
     resolvedOutcome = cleanOutcome;
 
+    const digitVal = gameType === "BIG_SMALL" && /^[0-9]$/.test(cleanOutcome) ? parseInt(cleanOutcome, 10) : -1;
     const sizeKey =
-      gameType === "BIG_SMALL" && /^[0-9]$/.test(cleanOutcome)
-        ? parseInt(cleanOutcome, 10) >= 5
+      digitVal >= 0
+        ? digitVal >= 5
           ? "BIG"
           : "SMALL"
         : cleanOutcome === "BIG" || cleanOutcome === "SMALL"
           ? cleanOutcome
           : "";
+    const colorKey =
+      digitVal >= 0
+        ? digitVal % 2 === 1
+          ? "JADE"
+          : "CYAN"
+        : ["JADE", "CYAN", "VIOLET"].includes(cleanOutcome)
+          ? cleanOutcome
+          : "";
+    const isVioletHit = digitVal === 0 || digitVal === 5;
 
     const isWinner = (selRaw: string) => {
       const s = selRaw.trim().toUpperCase();
       if (gameType === "BIG_SMALL") {
-        return s === cleanOutcome || (sizeKey !== "" && s === sizeKey);
+        return (
+          s === cleanOutcome ||
+          (sizeKey !== "" && s === sizeKey) ||
+          (colorKey !== "" && s === colorKey) ||
+          (isVioletHit && s === "VIOLET")
+        );
       }
       return s.padStart(2, "0") === cleanOutcome;
     };
@@ -499,30 +514,37 @@ export async function syncLiveGameRounds() {
   const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
   const shortDay = `${dd}${months[istNow.getUTCMonth()]}`;
 
-  const periodMs = 180000;
   const midnightIstUtcMs = Date.UTC(yyyy, istNow.getUTCMonth(), istNow.getUTCDate()) - istOffsetMs;
   const elapsed = Math.max(0, Date.now() - midnightIstUtcMs);
-  const slotIndex = Math.floor(elapsed / periodMs) + 1;
-  const slotEndMs = Math.floor(midnightIstUtcMs + slotIndex * periodMs);
-  const bsDocId = `BS_${dayKey}_${slotIndex}`;
+  const variants = [
+    { periodMs: 60000, prefix: "BS_1M", market: "BS_1M", title: "Arena Big/Small 1Min", codeTag: "01" },
+    { periodMs: 180000, prefix: "BS", market: "BS_3M", title: "Arena Big/Small 3Min", codeTag: "03" },
+    { periodMs: 300000, prefix: "BS_5M", market: "BS_5M", title: "Arena Big/Small 5Min", codeTag: "05" },
+    { periodMs: 600000, prefix: "BS_10M", market: "BS_10M", title: "Arena Big/Small 10Min", codeTag: "10" }
+  ];
 
-  if (!(await getDoc(doc(db, "game_rounds", bsDocId))).exists()) {
-    await setDoc(doc(db, "game_rounds", bsDocId), {
-      gameType: "BIG_SMALL",
-      market: "BIG_SMALL",
-      title: "Big / Small 3-Min Arena",
-      periodCode: `BS-${dayKey.slice(-4)}-${String(slotIndex).padStart(3, "0")}`,
-      status: "OPEN",
-      settlementMode: "MANUAL",
-      payoutMultiplier: 1.95,
-      singleNumberMultiplier: 9.0,
-      winningOutcome: "",
-      minStake: 10,
-      maxStake: 10000,
-      endsAtMillis: slotEndMs,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    });
+  for (const v of variants) {
+    const slotIndex = Math.floor(elapsed / v.periodMs) + 1;
+    const slotEndMs = Math.floor(midnightIstUtcMs + slotIndex * v.periodMs);
+    const bsDocId = `${v.prefix}_${dayKey}_${slotIndex}`;
+    if (!(await getDoc(doc(db, "game_rounds", bsDocId))).exists()) {
+      await setDoc(doc(db, "game_rounds", bsDocId), {
+        gameType: "BIG_SMALL",
+        market: v.market,
+        title: v.title,
+        periodCode: `${dayKey}${v.codeTag}${String(slotIndex).padStart(4, "0")}`,
+        status: "OPEN",
+        settlementMode: "MANUAL",
+        payoutMultiplier: 1.95,
+        singleNumberMultiplier: 9.0,
+        winningOutcome: "",
+        minStake: 10,
+        maxStake: 10000,
+        endsAtMillis: slotEndMs,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    }
   }
 
   const galiDocId = `GALI_${dayKey}`;

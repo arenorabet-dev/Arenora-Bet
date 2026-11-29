@@ -283,6 +283,23 @@ export function GamesPoolTab({ rounds, allEntries, tournaments, registrations, n
                         <div className="text-[11px] text-slate-400">{pool.ticketsBySelection["SMALL"] || 0} ticket(s)</div>
                       </div>
                     </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="rounded-xl border border-emerald-500/30 bg-obsidian-deep p-2">
+                        <div className="text-[11px] text-emerald-300">JADE (Odd)</div>
+                        <div className="text-sm font-bold tabular-nums text-white">{formatInr(pool.stakeBySelection["JADE"] || 0)}</div>
+                        <div className="text-[10px] text-slate-400">{pool.ticketsBySelection["JADE"] || 0} ticket(s)</div>
+                      </div>
+                      <div className="rounded-xl border border-purple-500/30 bg-obsidian-deep p-2">
+                        <div className="text-[11px] text-purple-300">VIOLET (0,5)</div>
+                        <div className="text-sm font-bold tabular-nums text-white">{formatInr(pool.stakeBySelection["VIOLET"] || 0)}</div>
+                        <div className="text-[10px] text-slate-400">{pool.ticketsBySelection["VIOLET"] || 0} ticket(s)</div>
+                      </div>
+                      <div className="rounded-xl border border-cyan-500/30 bg-obsidian-deep p-2">
+                        <div className="text-[11px] text-cyan-300">CYAN (Even)</div>
+                        <div className="text-sm font-bold tabular-nums text-white">{formatInr(pool.stakeBySelection["CYAN"] || 0)}</div>
+                        <div className="text-[10px] text-slate-400">{pool.ticketsBySelection["CYAN"] || 0} ticket(s)</div>
+                      </div>
+                    </div>
                     <div className="grid grid-cols-5 gap-1.5">
                       {pool.outcomeLiabilities.map((o) => {
                         const isLow = Math.abs(o.totalPayoutLiability - minPay) < 0.01;

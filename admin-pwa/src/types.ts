@@ -272,9 +272,11 @@ export function summarizeRoundPool(gameType: string, entries: GameEntry[]): Roun
     if (gameType === "BIG_SMALL") {
       const digit = parseInt(outcome, 10);
       const sizeKey = digit >= 5 ? "BIG" : "SMALL";
+      const parityColorKey = digit % 2 === 1 ? "JADE" : "CYAN";
+      const isViolet = digit === 0 || digit === 5;
       const matching = openEntries.filter((e) => {
         const s = e.selection.trim().toUpperCase();
-        return s === outcome || s === sizeKey;
+        return s === outcome || s === sizeKey || s === parityColorKey || (isViolet && s === "VIOLET");
       });
       return {
         outcome,
