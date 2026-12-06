@@ -20,6 +20,7 @@ import {
   formatInr
 } from "../types";
 import { Chip } from "./ui/Chip";
+import { RecentActivityTicker } from "./ui/RecentActivityTicker";
 import { TournamentRow } from "./ui/TournamentRow";
 
 export type PlayGameSection = "BIG_SMALL" | "COLOR_PREDICTION" | "NUMBER_DRAW";
@@ -247,6 +248,9 @@ export function HomeTab({
           </div>
         )}
       </div>
+
+      {/* Live Public Activity Ticker */}
+      <RecentActivityTicker />
 
       {/* Top Picks Horizontal Scroll Cards */}
       <section className="space-y-2.5">

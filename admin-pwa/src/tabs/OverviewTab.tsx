@@ -42,14 +42,37 @@ export function OverviewTab({
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const res = String(reader.result || "");
-      const pureB64 = res.includes(",") ? res.split(",")[1] : res;
-      if (pureB64.length > 280000) {
-        notify("Banner image is too large (keep under ~200 KB).", true);
-        return;
-      }
-      setImageBase64(pureB64);
-      notify("Banner image loaded.");
+      const dataUrl = String(reader.result || "");
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        const targetW = Math.min(1200, img.width || 1200);
+        const scale = targetW / Math.max(1, img.width);
+        const targetH = Math.min(500, Math.round((img.height || 500) * scale));
+        canvas.width = targetW;
+        canvas.height = Math.max(120, targetH);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressed = canvas.toDataURL("image/jpeg", 0.8);
+        const pureB64 = compressed.includes(",") ? compressed.split(",")[1] : compressed;
+        if (pureB64.length > 280000) {
+          notify("Banner image still exceeds ~200 KB after resize. Try a lighter 1200×500 file.", true);
+          return;
+        }
+        setImageBase64(pureB64);
+        notify("Banner image resized & loaded (1200×500 optimized).");
+      };
+      img.onerror = () => {
+        const pureB64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+        if (pureB64.length > 280000) {
+          notify("Banner image is too large (keep under ~200 KB).", true);
+          return;
+        }
+        setImageBase64(pureB64);
+        notify("Banner image loaded.");
+      };
+      img.src = dataUrl;
     };
     reader.readAsDataURL(file);
   }
@@ -150,6 +173,9 @@ export function OverviewTab({
             <span>{imageBase64 ? "Replace Banner Image" : "Attach Banner Image (Optional)"}</span>
             <input type="file" accept="image/*" onChange={handleBannerImageUpload} className="hidden" />
           </label>
+          <span className="text-[11px] text-slate-400">
+            Recommended: <strong className="text-slate-200">1200 × 500 px</strong> JPEG/PNG/WebP
+          </span>
           {imageBase64 && (
             <button
               type="button"

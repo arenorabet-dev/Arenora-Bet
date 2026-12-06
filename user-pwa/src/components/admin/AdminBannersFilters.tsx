@@ -55,13 +55,36 @@ export function AdminBannersFilters({ announcements, promoCodes, arenaConfig, no
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const res = String(reader.result || "");
-      const pure = res.includes(",") ? res.split(",")[1] : res;
-      if (pure.length > 280000) {
-        notify("Banner image must be under 200 KB.", true);
-        return;
-      }
-      setImageB64(pure);
+      const dataUrl = String(reader.result || "");
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        const targetW = Math.min(1200, img.width || 1200);
+        const scale = targetW / Math.max(1, img.width);
+        const targetH = Math.min(500, Math.round((img.height || 500) * scale));
+        canvas.width = targetW;
+        canvas.height = Math.max(120, targetH);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressed = canvas.toDataURL("image/jpeg", 0.8);
+        const pure = compressed.includes(",") ? compressed.split(",")[1] : compressed;
+        if (pure.length > 280000) {
+          notify("Banner still exceeds 200 KB after resize. Try a simpler 1200×500 image.", true);
+          return;
+        }
+        setImageB64(pure);
+        notify("Banner resized & attached (1200×500 optimized).");
+      };
+      img.onerror = () => {
+        const pure = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+        if (pure.length > 280000) {
+          notify("Banner image must be under 200 KB.", true);
+          return;
+        }
+        setImageB64(pure);
+      };
+      img.src = dataUrl;
     };
     reader.readAsDataURL(file);
   }
@@ -157,11 +180,16 @@ export function AdminBannersFilters({ announcements, promoCodes, arenaConfig, no
         />
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#15123A] px-3 py-2 text-xs text-[#8F8CB8] cursor-pointer">
-            <ImageIcon className="h-4 w-4 text-[#7C83FF]" />
-            <span>{imageB64 ? "Banner Image Attached" : "Upload Banner Art (Optional)"}</span>
-            <input type="file" accept="image/*" onChange={handleBannerImage} className="hidden" />
-          </label>
+          <div className="space-y-1">
+            <label className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#15123A] px-3 py-2 text-xs text-[#8F8CB8] cursor-pointer">
+              <ImageIcon className="h-4 w-4 text-[#7C83FF]" />
+              <span>{imageB64 ? "Banner Image Attached" : "Upload Banner Art (Optional)"}</span>
+              <input type="file" accept="image/*" onChange={handleBannerImage} className="hidden" />
+            </label>
+            <div className="text-[10px] text-[#8F8CB8]">
+              Recommended: <strong>1200 × 500 px</strong> JPEG/PNG/WebP (auto-compressed under 200 KB)
+            </div>
+          </div>
           <button
             disabled={busy}
             className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#7C83FF] to-[#A855F7] px-4 py-2 font-display text-xs font-extrabold text-white"

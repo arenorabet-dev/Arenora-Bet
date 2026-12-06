@@ -40,6 +40,7 @@ export function AdminWalletTab({
   const [maxWd, setMaxWd] = useState(String(appConfig?.maxWithdraw || 25000));
   const [busy, setBusy] = useState(false);
 
+  const [walletTab, setWalletTab] = useState<"DEPOSITS" | "WITHDRAWALS" | "CONFIG">("DEPOSITS");
   const [depRemark, setDepRemark] = useState<Record<string, string>>({});
   const [wdUtr, setWdUtr] = useState<Record<string, string>>({});
   const [wdRemark, setWdRemark] = useState<Record<string, string>>({});
@@ -103,8 +104,52 @@ export function AdminWalletTab({
   const pendingWithdrawals = withdrawals.filter((w) => w.status === "PENDING");
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
+      <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-[#15123A] p-1 border border-white/[0.06]">
+        <button
+          type="button"
+          onClick={() => setWalletTab("DEPOSITS")}
+          className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition ${
+            walletTab === "DEPOSITS" ? "bg-[#22C55E] text-[#0D0B24]" : "text-[#8F8CB8] hover:text-white"
+          }`}
+        >
+          <ArrowDownLeft className="h-3.5 w-3.5" />
+          <span>Deposits</span>
+          {pendingDeposits.length > 0 && (
+            <span className="rounded-full bg-black/25 px-1.5 py-0.5 font-numbers text-[10px] font-black">
+              {pendingDeposits.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setWalletTab("WITHDRAWALS")}
+          className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition ${
+            walletTab === "WITHDRAWALS" ? "bg-[#FFC933] text-[#0D0B24]" : "text-[#8F8CB8] hover:text-white"
+          }`}
+        >
+          <ArrowUpRight className="h-3.5 w-3.5" />
+          <span>Withdrawals</span>
+          {pendingWithdrawals.length > 0 && (
+            <span className="rounded-full bg-black/25 px-1.5 py-0.5 font-numbers text-[10px] font-black">
+              {pendingWithdrawals.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setWalletTab("CONFIG")}
+          className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition ${
+            walletTab === "CONFIG" ? "bg-[#7C83FF] text-white" : "text-[#8F8CB8] hover:text-white"
+          }`}
+        >
+          <QrCode className="h-3.5 w-3.5" />
+          <span>UPI &amp; Crypto</span>
+        </button>
+      </div>
+
       {/* Payment Gateway & QR Config */}
+      {walletTab === "CONFIG" && (
       <form onSubmit={handleSaveConfig} className="gaming-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 font-display text-sm font-bold text-white">
@@ -250,8 +295,10 @@ export function AdminWalletTab({
           <Save className="h-4 w-4" /> Save Payment Settings
         </button>
       </form>
+      )}
 
       {/* Pending & Recent Deposits */}
+      {walletTab === "DEPOSITS" && (
       <div className="gaming-card p-5 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 font-display text-sm font-bold text-white">
@@ -384,8 +431,10 @@ export function AdminWalletTab({
           </div>
         )}
       </div>
+      )}
 
       {/* Pending & Recent Withdrawals */}
+      {walletTab === "WITHDRAWALS" && (
       <div className="gaming-card p-5 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 font-display text-sm font-bold text-white">
@@ -428,7 +477,25 @@ export function AdminWalletTab({
                         </span>
                       </div>
                       <div className="text-xs font-bold text-white mt-0.5">{w.userName}</div>
-                      <div className="text-[11px] text-[#7C83FF] break-all">{dest}</div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#7C83FF] break-all">
+                        <span>{dest}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rawDest =
+                              w.payoutMethod === "UPI"
+                                ? w.upiId
+                                : w.payoutMethod === "CRYPTO"
+                                  ? w.cryptoAddress || ""
+                                  : w.bankAccount;
+                            navigator.clipboard?.writeText(rawDest);
+                            notify("Payout address/ID copied!");
+                          }}
+                          className="rounded-md bg-[#241F57] px-2 py-0.5 text-[10px] font-bold text-white"
+                        >
+                          Copy
+                        </button>
+                      </div>
                       <div className="text-[10px] text-[#8F8CB8]">{formatTs(w.createdAt)}</div>
                       {w.payoutUtr && (
                         <div className="text-[10px] text-[#22C55E]">Payout UTR: {w.payoutUtr}</div>
@@ -515,6 +582,7 @@ export function AdminWalletTab({
           </div>
         )}
       </div>
+      )}
 
       {/* Receipt Image Lightbox */}
       <Modal

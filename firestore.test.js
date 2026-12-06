@@ -574,4 +574,231 @@ test("Unique ARN user_ids lookup, immutable publicId, avatarUrl update & admin t
   );
 });
 
+test("Platform config public read, dynamic admins/primary email, & profileLocked immutability", async () => {
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = signedInAlice();
+  const adminDb = adminContext().firestore();
+  const now = pastDate(2000);
+
+  // Admin writes platform config; unauthenticated user can read platform config only
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("platform").set({
+      apkUrl: "https://arenora.netlify.app/arenora-bet.apk",
+      apkVersion: "1.0.2",
+      apkReleaseNotes: "Festival Update",
+      festivalTheme: "DIWALI",
+      festivalBannerText: "Happy Diwali from Arenora!",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(unauth.collection("app_config").doc("platform").get());
+  await assertFails(
+    aliceDb.collection("app_config").doc("platform").update({ festivalTheme: "HOLI", updatedAt: pastDate(100) })
+  );
+
+  // Dynamic admin email in admins/primary
+  await assertFails(aliceDb.collection("admins").doc("primary").get());
+  await assertSucceeds(
+    adminDb.collection("admins").doc("primary").set({
+      email: "newadmin@arenora.test",
+      updatedAt: now,
+    })
+  );
+  const rotatedAdminDb = testEnv
+    .authenticatedContext("rotated_admin_uid", {
+      email: "newadmin@arenora.test",
+      email_verified: false,
+    })
+    .firestore();
+  await assertSucceeds(rotatedAdminDb.collection("admins").doc("primary").get());
+
+  // profileLocked allows phone update, blocks IGN/UID/name/avatar changes
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(
+      validUserPayload(ALICE_UID, {
+        ffIgn: "ALICE_PRO",
+        ffUid: "123456789",
+        profileLocked: true,
+      })
+    )
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      phone: "9988776655",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      ffIgn: "HACKED_IGN",
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      profileLocked: false,
+      updatedAt: pastDate(400),
+    })
+  );
+  // Admin can unlock and update IGN
+  await assertSucceeds(
+    rotatedAdminDb.collection("users").doc(ALICE_UID).update({
+      profileLocked: false,
+      ffIgn: "ALICE_NEW",
+      updatedAt: pastDate(300),
+    })
+  );
+});
+
+test("Tournament result declarations, notifications, masked public_activity & device_accounts cap", async () => {
+  const aliceDb = signedInAlice();
+  const bobDb = signedInBob();
+  const adminDb = adminContext().firestore();
+  const now = pastDate(2000);
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID)));
+  await assertSucceeds(
+    adminDb.collection("tournaments").doc("ff_decl_1").set({
+      title: "Clash Finals",
+      mode: "SOLO",
+      mapName: "Bermuda",
+      entryFee: 50,
+      prizePool: 1000,
+      perKillReward: 10,
+      maxSlots: 24,
+      filledSlots: 1,
+      startTimeLabel: "Live Now",
+      status: "ENDED",
+      roomId: "123456",
+      roomPassword: "999",
+      roomReleased: true,
+      resultSummary: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("tournament_registrations").doc(`ff_decl_1_${ALICE_UID}`).set({
+      tournamentId: "ff_decl_1",
+      userId: ALICE_UID,
+      userName: "Alice Gamer",
+      ign: "ALICE_FF",
+      uid: "12345678",
+      entryFeePaid: 50,
+      kills: 0,
+      prizeWon: 0,
+      declaredResult: "NONE",
+      createdAt: now,
+    })
+  );
+  // WIN declaration without screenshot fails
+  await assertFails(
+    aliceDb.collection("tournament_registrations").doc(`ff_decl_1_${ALICE_UID}`).update({
+      declaredResult: "WIN",
+      resultScreenshotBase64: "",
+      declaredAtMillis: Date.now(),
+    })
+  );
+  // WIN declaration with screenshot succeeds once, then cannot be altered by user
+  await assertSucceeds(
+    aliceDb.collection("tournament_registrations").doc(`ff_decl_1_${ALICE_UID}`).update({
+      declaredResult: "WIN",
+      resultScreenshotBase64: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/",
+      declaredAtMillis: Date.now(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("tournament_registrations").doc(`ff_decl_1_${ALICE_UID}`).update({
+      declaredResult: "LOSS",
+      declaredAtMillis: Date.now(),
+    })
+  );
+  // Admin can mark FALSE_CLAIM
+  await assertSucceeds(
+    adminDb.collection("tournament_registrations").doc(`ff_decl_1_${ALICE_UID}`).update({
+      verificationStatus: "FALSE_CLAIM",
+    })
+  );
+
+  // Notifications: admin creates personal + broadcast, user reads & marks personal read only
+  await assertSucceeds(
+    adminDb.collection("notifications").doc("n_alice").set({
+      userId: ALICE_UID,
+      title: "Winner Credited",
+      body: "₹500 added to wallet!",
+      type: "TOURNAMENT_WIN",
+      read: false,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("notifications").doc("n_all").set({
+      userId: "ALL",
+      title: "Maintenance Notice",
+      body: "New rooms opening at 8 PM.",
+      type: "ANNOUNCEMENT",
+      read: false,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("notifications").doc("n_alice").get());
+  await assertSucceeds(aliceDb.collection("notifications").doc("n_all").get());
+  await assertSucceeds(aliceDb.collection("notifications").doc("n_alice").update({ read: true }));
+  await assertFails(aliceDb.collection("notifications").doc("n_all").update({ read: true }));
+  await assertFails(bobDb.collection("notifications").doc("n_alice").get());
+
+  // Masked public_activity: rejects email, accepts ARN***123
+  await assertFails(
+    aliceDb.collection("public_activity").doc("act_bad").set({
+      maskedId: "ARN***123",
+      actionText: "alice@gmail.com won ₹500",
+      amountInr: 500,
+      category: "WIN",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_activity").doc("act_ok").set({
+      maskedId: "ARN***123",
+      actionText: "Won ₹500 in Big/Small 3m",
+      amountInr: 500,
+      category: "GAME",
+      createdAt: now,
+    })
+  );
+
+  // Device account cap (< 3 accounts per device)
+  await assertSucceeds(
+    aliceDb.collection("device_accounts").doc("dev_hash_1").set({
+      accountCount: 1,
+      userIds: [ALICE_UID],
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("device_accounts").doc("dev_hash_1").update({
+      accountCount: 2,
+      userIds: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(500),
+    })
+  );
+  const charlieDb = testEnv.authenticatedContext("charlie_uid", { email: "charlie@gmail.com" }).firestore();
+  const daveDb = testEnv.authenticatedContext("dave_uid", { email: "dave@gmail.com" }).firestore();
+  await assertSucceeds(
+    charlieDb.collection("device_accounts").doc("dev_hash_1").update({
+      accountCount: 3,
+      userIds: [ALICE_UID, BOB_UID, "charlie_uid"],
+      updatedAt: pastDate(300),
+    })
+  );
+  await assertFails(
+    daveDb.collection("device_accounts").doc("dev_hash_1").update({
+      accountCount: 4,
+      userIds: [ALICE_UID, BOB_UID, "charlie_uid", "dave_uid"],
+      updatedAt: pastDate(100),
+    })
+  );
+});
+
+
 

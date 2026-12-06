@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck, XCircle } from "lucide-react";
 import {
   createPlayerAccount,
+  isDisposableEmail,
   sendResetPassword,
   signInPlayer,
   validateReferralCode
 } from "../services/playerFirestore";
 import { InstallPrompt } from "./InstallPrompt";
+import { SliderPuzzleCaptcha } from "./ui/SliderPuzzleCaptcha";
 
 interface Props {
   notify: (msg: string, isError?: boolean) => void;
@@ -23,6 +25,8 @@ export function AuthView({ notify }: Props) {
   const [refValid, setRefValid] = useState<boolean | null>(null);
   const [ageDeclared, setAgeDeclared] = useState(false);
   const [tcAccepted, setTcAccepted] = useState(false);
+  const [captchaVerified, setCaptchaVerified] = useState(false);
+  const [captchaReset, setCaptchaReset] = useState(0);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -62,6 +66,14 @@ export function AuthView({ notify }: Props) {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!captchaVerified) {
+      notify("Complete the puzzle slider verification first.", true);
+      return;
+    }
+    if (mode === "SIGNUP" && isDisposableEmail(identifier)) {
+      notify("Temporary or disposable email addresses are blocked.", true);
+      return;
+    }
     setBusy(true);
     try {
       if (mode === "LOGIN") {
@@ -80,6 +92,8 @@ export function AuthView({ notify }: Props) {
       }
     } catch (err) {
       notify((err as Error).message, true);
+      setCaptchaVerified(false);
+      setCaptchaReset((c) => c + 1);
     } finally {
       setBusy(false);
     }
@@ -113,7 +127,11 @@ export function AuthView({ notify }: Props) {
           <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#15123A] p-1 border border-white/[0.06]">
             <button
               type="button"
-              onClick={() => setMode("LOGIN")}
+              onClick={() => {
+                setMode("LOGIN");
+                setCaptchaVerified(false);
+                setCaptchaReset((c) => c + 1);
+              }}
               className={`rounded-xl py-2.5 font-display text-xs font-bold transition ${
                 mode === "LOGIN"
                   ? "bg-gradient-to-r from-[#7C83FF] to-[#A855F7] text-white shadow-md"
@@ -124,7 +142,11 @@ export function AuthView({ notify }: Props) {
             </button>
             <button
               type="button"
-              onClick={() => setMode("SIGNUP")}
+              onClick={() => {
+                setMode("SIGNUP");
+                setCaptchaVerified(false);
+                setCaptchaReset((c) => c + 1);
+              }}
               className={`rounded-xl py-2.5 font-display text-xs font-bold transition ${
                 mode === "SIGNUP"
                   ? "bg-gradient-to-r from-[#7C83FF] to-[#A855F7] text-white shadow-md"
@@ -251,8 +273,14 @@ export function AuthView({ notify }: Props) {
               </>
             )}
 
+            <SliderPuzzleCaptcha
+              verified={captchaVerified}
+              onVerifyChange={setCaptchaVerified}
+              resetSignal={captchaReset}
+            />
+
             <button
-              disabled={busy}
+              disabled={busy || !captchaVerified}
               className="touch-target w-full rounded-2xl bg-gradient-to-r from-[#7C83FF] to-[#A855F7] py-3 font-display text-sm font-extrabold text-white disabled:opacity-50 gaming-glow-btn"
             >
               {busy ? "Please wait..." : mode === "LOGIN" ? "Sign In to Arena" : "Create Account & Enter"}

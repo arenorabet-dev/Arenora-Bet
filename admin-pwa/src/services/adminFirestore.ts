@@ -11,18 +11,51 @@ import {
   updateDoc,
   where
 } from "firebase/firestore";
+import {
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  updateEmail,
+  updatePassword
+} from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
 import { auth, db, functions } from "../firebase";
-import { GameEntry, ReferralSettings, getCurrentWeekKey, getUserLevel, summarizeRoundPool } from "../types";
+import {
+  GameEntry,
+  PlatformConfig,
+  ReferralSettings,
+  getCurrentWeekKey,
+  getUserLevel,
+  summarizeRoundPool
+} from "../types";
 
-const ADMIN_EMAIL = "arenorabet@gmail.com";
+export const ADMIN_EMAIL = "arenorabet@gmail.com";
+let activeAdminEmail = ADMIN_EMAIL;
+
+export function setActiveAdminEmail(email?: string | null) {
+  if (email && email.includes("@")) {
+    activeAdminEmail = email.trim().toLowerCase();
+  }
+}
+
+export function isAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const lower = email.trim().toLowerCase();
+  return lower === ADMIN_EMAIL || lower === activeAdminEmail;
+}
+
+function maskArn(publicId?: string, uid = ""): string {
+  const clean = (publicId || "").trim().toUpperCase();
+  if (/^ARN[0-9]{6}$/.test(clean)) return `ARN***${clean.slice(-3)}`;
+  const digits = uid.replace(/\D/g, "");
+  return `ARN***${(digits + "850").slice(-3)}`;
+}
 
 function requireAdminAuth() {
   const user = auth.currentUser;
-  if (!user || user.email?.toLowerCase() !== ADMIN_EMAIL) {
-    throw new Error("Only arenorabet@gmail.com can perform admin actions.");
+  if (!user || !isAdminEmail(user.email)) {
+    throw new Error("Admin authentication required.");
   }
-  return { uid: user.uid, email: user.email };
+  return { uid: user.uid, email: user.email! };
 }
 
 async function writeAuditLog(action: string, targetUserId: string, details: string) {
@@ -520,6 +553,23 @@ export async function settleGameRound(
           status: "COMPLETED",
           createdAt: serverTimestamp()
         });
+
+        tx.set(doc(collection(db, "notifications")), {
+          userId: uid,
+          title: `You Won ${gameType.replace(/_/g, " ")}!`,
+          body: `Outcome #${cleanOutcome} hit! ₹${Math.round(winAmt)} added to your Winning Balance.`,
+          type: "GAME_WIN",
+          read: false,
+          createdAt: serverTimestamp()
+        });
+
+        tx.set(doc(collection(db, "public_activity")), {
+          maskedId: maskArn(pid, uid),
+          actionText: `won ₹${Math.round(winAmt)} in ${gameType.replace(/_/g, " ")} (#${cleanOutcome})`.slice(0, 120),
+          amountInr: winAmt,
+          category: "WIN",
+          createdAt: serverTimestamp()
+        });
       }
     }
   });
@@ -740,14 +790,98 @@ export async function updateTournamentRoom(
   status: string
 ) {
   requireAdminAuth();
-  await updateDoc(doc(db, "tournaments", tournamentId), {
+  const patch: Record<string, unknown> = {
     roomId: roomId.trim().slice(0, 40),
     roomPassword: roomPassword.trim().slice(0, 40),
     roomReleased,
     status,
     updatedAt: serverTimestamp()
-  });
+  };
+  if (status === "ENDED") {
+    const nowMs = Date.now();
+    patch.endedAtMillis = nowMs;
+    patch.resultDeadlineMillis = nowMs + 15 * 60 * 1000;
+  }
+  await updateDoc(doc(db, "tournaments", tournamentId), patch);
   await writeAuditLog("TOURNAMENT_ROOM_UPDATED", "SYSTEM", `Tournament ${tournamentId} -> ${status}`);
+}
+
+export async function endTournamentMatch(tournamentId: string) {
+  requireAdminAuth();
+  const nowMs = Date.now();
+  await updateDoc(doc(db, "tournaments", tournamentId), {
+    status: "ENDED",
+    endedAtMillis: nowMs,
+    resultDeadlineMillis: nowMs + 15 * 60 * 1000,
+    updatedAt: serverTimestamp()
+  });
+  await writeAuditLog("TOURNAMENT_MATCH_ENDED", "SYSTEM", `Ended match ${tournamentId} (15m result window)`);
+}
+
+export async function verifyTournamentPlayerClaim(params: {
+  tournamentId: string;
+  registrationId: string;
+  verdict: "VERIFIED_WIN" | "VERIFIED_LOSS" | "FALSE_CLAIM";
+}) {
+  const { uid: adminUid, email: adminEmail } = requireAdminAuth();
+  const regRef = doc(db, "tournament_registrations", params.registrationId);
+
+  await runTransaction(db, async (tx) => {
+    const regSnap = await tx.get(regRef);
+    if (!regSnap.exists()) throw new Error("Player registration missing.");
+    const playerUid = String(regSnap.get("userId") || "");
+    const ign = String(regSnap.get("ign") || "Player");
+    const prevVerdict = String(regSnap.get("verificationStatus") || "PENDING");
+    const userRef = doc(db, "users", playerUid);
+    const uSnap = await tx.get(userRef);
+
+    tx.update(regRef, {
+      verificationStatus: params.verdict
+    });
+
+    if (params.verdict === "FALSE_CLAIM" && prevVerdict !== "FALSE_CLAIM" && uSnap.exists()) {
+      const nextWrong = Number(uSnap.get("wrongClaims") || 0) + 1;
+      const shouldBan = nextWrong >= 3;
+      const userPatch: Record<string, unknown> = {
+        wrongClaims: nextWrong,
+        updatedAt: serverTimestamp()
+      };
+      if (shouldBan) {
+        userPatch.accountStatus = "BANNED";
+        userPatch.banReason = "3 wrong tournament result declarations";
+      }
+      tx.update(userRef, userPatch);
+
+      tx.set(doc(collection(db, "notifications")), {
+        userId: playerUid,
+        title: shouldBan ? "Account Banned" : `Wrong Result Strike (${nextWrong}/3)`,
+        body: shouldBan
+          ? "Your account was banned after 3 wrong tournament result declarations."
+          : `Admin flagged your claim (${ign}) as false. Strike ${nextWrong}/3.`,
+        type: "STRIKE",
+        read: false,
+        createdAt: serverTimestamp()
+      });
+
+      tx.set(doc(collection(db, "audit_logs")), {
+        adminId: adminUid,
+        adminEmail,
+        action: shouldBan ? "AUTO_BANNED_3_STRIKES" : "FALSE_CLAIM_STRIKE",
+        targetUserId: playerUid,
+        details: `${ign} wrong claim #${nextWrong} on ${params.tournamentId}`.slice(0, 500),
+        createdAt: serverTimestamp()
+      });
+    } else {
+      tx.set(doc(collection(db, "audit_logs")), {
+        adminId: adminUid,
+        adminEmail,
+        action: "TOURNAMENT_CLAIM_VERIFIED",
+        targetUserId: playerUid,
+        details: `Verified ${ign} -> ${params.verdict}`.slice(0, 500),
+        createdAt: serverTimestamp()
+      });
+    }
+  });
 }
 
 export async function distributeTournamentPrize(
@@ -831,11 +965,14 @@ export async function distributeTournamentPrize(
     tx.update(regRef, {
       position: cleanPos,
       kills: cleanKills,
-      prizeWon: Math.round((prevPrize + cleanPrize) * 100) / 100
+      prizeWon: Math.round((prevPrize + cleanPrize) * 100) / 100,
+      verificationStatus: "VERIFIED_WIN"
     });
     const posTag = cleanPos > 0 ? `#${cleanPos} ` : "";
+    const tTitle = String(tourneySnap.get("title") || "Free Fire Match");
     tx.update(tourneyRef, {
       status: "COMPLETED",
+      winnerDeclaredAtMillis: Date.now(),
       resultSummary: (resultSummary.trim() || `${posTag}${ign} (${cleanKills} kills • ₹${cleanPrize})`).slice(0, 500),
       updatedAt: serverTimestamp()
     });
@@ -848,11 +985,26 @@ export async function distributeTournamentPrize(
         tdsAmount: 0,
         netAmount: cleanPrize,
         referenceId: tournamentId.slice(0, 24),
-        description: `${posTag}Prize won in ${tourneySnap.get("title") || "Match"} (${ign}, ${cleanKills} kills)`.slice(0, 250),
+        description: `${posTag}Prize won in ${tTitle} (${ign}, ${cleanKills} kills)`.slice(0, 250),
         status: "COMPLETED",
         createdAt: serverTimestamp()
       });
     }
+    tx.set(doc(collection(db, "notifications")), {
+      userId: winnerUid,
+      title: `Winner Declared: ${tTitle}`,
+      body: `Congratulations ${ign}! You placed ${posTag || "Winner"} with ${cleanKills} kills and won ₹${cleanPrize} in Winning Balance.`,
+      type: "TOURNAMENT_WIN",
+      read: false,
+      createdAt: serverTimestamp()
+    });
+    tx.set(doc(collection(db, "public_activity")), {
+      maskedId: maskArn(String(userSnap.get("publicId") || ""), winnerUid),
+      actionText: `won ₹${Math.round(cleanPrize)} in ${tTitle}`.slice(0, 120),
+      amountInr: cleanPrize,
+      category: "TOURNAMENT",
+      createdAt: serverTimestamp()
+    });
     tx.set(doc(collection(db, "audit_logs")), {
       adminId: adminUid,
       adminEmail,
@@ -1289,4 +1441,96 @@ export async function processReferralPayout(
 
 function amtPositive(n: number) {
   return Number.isFinite(n) && n > 0;
+}
+
+export async function adminUnlockAndEditProfile(params: {
+  targetUserId: string;
+  profileLocked: boolean;
+  name?: string;
+  ffIgn?: string;
+  ffUid?: string;
+}) {
+  requireAdminAuth();
+  const patch: Record<string, unknown> = {
+    profileLocked: params.profileLocked,
+    updatedAt: serverTimestamp()
+  };
+  if (params.name && params.name.trim().length >= 2) {
+    patch.name = params.name.trim().slice(0, 80);
+  }
+  if (params.ffIgn !== undefined) patch.ffIgn = params.ffIgn.trim().slice(0, 40);
+  if (params.ffUid !== undefined) patch.ffUid = params.ffUid.trim().slice(0, 24);
+  await updateDoc(doc(db, "users", params.targetUserId), patch);
+  await writeAuditLog(
+    params.profileLocked ? "PROFILE_LOCKED" : "PROFILE_UNLOCKED",
+    params.targetUserId,
+    `Profile lock=${params.profileLocked}`
+  );
+}
+
+export async function savePlatformConfig(params: Omit<PlatformConfig, "id" | "updatedAt">) {
+  requireAdminAuth();
+  await setDoc(
+    doc(db, "app_config", "platform"),
+    {
+      apkUrl: (params.apkUrl || "").trim().slice(0, 500),
+      apkVersion: (params.apkVersion || "").trim().slice(0, 40),
+      apkReleaseNotes: (params.apkReleaseNotes || "").trim().slice(0, 1000),
+      festivalTheme: (params.festivalTheme || "DEFAULT").trim().slice(0, 40),
+      festivalStartAt: (params.festivalStartAt || "").trim().slice(0, 40),
+      festivalEndAt: (params.festivalEndAt || "").trim().slice(0, 40),
+      festivalBannerText: (params.festivalBannerText || "").trim().slice(0, 200),
+      updatedAt: serverTimestamp()
+    },
+    { merge: true }
+  );
+  await writeAuditLog(
+    "PLATFORM_CONFIG_UPDATED",
+    "SYSTEM",
+    `Theme=${params.festivalTheme || "DEFAULT"}, APK=${params.apkVersion || "—"}`
+  );
+}
+
+export async function sendAdminNotification(params: {
+  userId: string;
+  title: string;
+  body: string;
+  type?: string;
+}) {
+  requireAdminAuth();
+  await setDoc(doc(collection(db, "notifications")), {
+    userId: params.userId || "ALL",
+    title: params.title.trim().slice(0, 120),
+    body: params.body.trim().slice(0, 500),
+    type: (params.type || "ANNOUNCEMENT").slice(0, 40),
+    read: false,
+    createdAt: serverTimestamp()
+  });
+  await writeAuditLog("NOTIFICATION_SENT", params.userId || "ALL", params.title.trim().slice(0, 120));
+}
+
+export async function updateAdminCredentials(params: {
+  currentPassword: string;
+  newEmail?: string;
+  newPassword?: string;
+}) {
+  requireAdminAuth();
+  const user = auth.currentUser;
+  if (!user || !user.email) throw new Error("Admin not signed in.");
+  const cred = EmailAuthProvider.credential(user.email, params.currentPassword);
+  await reauthenticateWithCredential(user, cred);
+
+  const nextEmail = (params.newEmail || "").trim().toLowerCase();
+  if (nextEmail && nextEmail !== user.email.toLowerCase()) {
+    await setDoc(doc(db, "admins", "primary"), {
+      email: nextEmail.slice(0, 120),
+      updatedAt: serverTimestamp()
+    });
+    setActiveAdminEmail(nextEmail);
+    await updateEmail(user, nextEmail);
+  }
+  if (params.newPassword && params.newPassword.trim().length >= 8) {
+    await updatePassword(user, params.newPassword.trim());
+  }
+  await writeAuditLog("ADMIN_CREDENTIALS_UPDATED", user.uid, "Updated admin credentials");
 }

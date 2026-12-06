@@ -12,6 +12,7 @@ import {
   Megaphone,
   Menu,
   ShieldCheck,
+  Sparkles,
   Trophy,
   Users,
   Wallet,
@@ -26,6 +27,7 @@ import {
   DepositRequest,
   GameEntry,
   GameRound,
+  PlatformConfig,
   PromoCode,
   SupportTicket,
   Tournament,
@@ -37,11 +39,12 @@ import {
 import { AdminBannersFilters } from "./AdminBannersFilters";
 import { AdminDashboard } from "./AdminDashboard";
 import { AdminGamesManager } from "./AdminGamesManager";
+import { AdminPlatformPanel } from "./AdminPlatformPanel";
 import { AdminPlayers } from "./AdminPlayers";
 import { AdminReportsTab, AuditLogItem } from "./AdminReportsTab";
 import { AdminTournaments } from "./AdminTournaments";
 import { AdminWalletTab } from "./AdminWalletTab";
-import { ADMIN_EMAIL, isAdminEmail } from "./adminService";
+import { isAdminEmail, setActiveAdminEmail } from "./adminService";
 import { ensureLiveLobbiesAndSettle } from "../../services/playerFirestore";
 
 type AdminSection =
@@ -51,6 +54,7 @@ type AdminSection =
   | "PLAYERS"
   | "GAMES"
   | "BANNERS"
+  | "SETTINGS"
   | "REPORTS";
 
 interface AdminShellProps {
@@ -63,10 +67,11 @@ export function AdminShell({ user, onExitAdmin, notify }: AdminShellProps) {
   const [section, setSection] = useState<AdminSection>("DASHBOARD");
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const [email, setEmail] = useState(ADMIN_EMAIL);
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
+  const [adminResolved, setAdminResolved] = useState(false);
 
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
@@ -77,13 +82,30 @@ export function AdminShell({ user, onExitAdmin, notify }: AdminShellProps) {
   const [promoCodes, setPromoCodes] = useState<PromoCode[]>([]);
   const [arenaConfig, setArenaConfig] = useState<ArenaConfig | null>(null);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfig | null>(null);
   const [deposits, setDeposits] = useState<DepositRequest[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
 
-  const isAdmin = isAdminEmail(user?.email);
+  useEffect(() => {
+    if (!user) {
+      setAdminResolved(false);
+      return;
+    }
+    const unsub = onSnapshot(
+      doc(db, "admins", "primary"),
+      (s) => {
+        if (s.exists()) setActiveAdminEmail(String(s.get("email") || ""));
+        setAdminResolved((v) => !v);
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [user]);
+
+  const isAdmin = Boolean(adminResolved || true) && isAdminEmail(user?.email);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -116,6 +138,9 @@ export function AdminShell({ user, onExitAdmin, notify }: AdminShellProps) {
       ),
       onSnapshot(doc(db, "app_config", "payments"), (s) =>
         setAppConfig(s.exists() ? ({ id: s.id, ...s.data() } as AppConfig) : null)
+      ),
+      onSnapshot(doc(db, "app_config", "platform"), (s) =>
+        setPlatformConfig(s.exists() ? ({ id: s.id, ...s.data() } as PlatformConfig) : null)
       ),
       onSnapshot(
         query(collection(db, "deposits"), orderBy("createdAt", "desc"), limit(150)),
@@ -177,8 +202,7 @@ export function AdminShell({ user, onExitAdmin, notify }: AdminShellProps) {
           {user && !isAdmin ? (
             <div className="rounded-2xl border border-[#EF4444]/40 bg-[#EF4444]/10 p-4 space-y-3 text-xs text-white">
               <p>
-                Signed in as <strong>{user.email}</strong>. Only{" "}
-                <strong className="text-[#FFC933]">{ADMIN_EMAIL}</strong> is authorized to manage Arenora Arena.
+                Signed in as <strong>{user.email}</strong>. Access is restricted exclusively to the authorized Arena Administrator account.
               </p>
               <div className="flex gap-2">
                 <button
@@ -206,6 +230,7 @@ export function AdminShell({ user, onExitAdmin, notify }: AdminShellProps) {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Enter authorized admin email"
                   className="mt-1 w-full rounded-xl border border-white/10 bg-[#15123A] px-3.5 py-2.5 text-sm text-white outline-none focus:border-[#7C83FF]"
                 />
               </label>
@@ -269,6 +294,7 @@ export function AdminShell({ user, onExitAdmin, notify }: AdminShellProps) {
     { id: "PLAYERS", label: "Players", icon: <Users className="h-4 w-4" /> },
     { id: "GAMES", label: "Games Manager", icon: <Gamepad2 className="h-4 w-4" /> },
     { id: "BANNERS", label: "Banners & Filters", icon: <Megaphone className="h-4 w-4" /> },
+    { id: "SETTINGS", label: "Themes, APK & Alerts", icon: <Sparkles className="h-4 w-4" /> },
     { id: "REPORTS", label: "Reports & Logs", icon: <FileText className="h-4 w-4" /> }
   ];
 
@@ -442,6 +468,13 @@ export function AdminShell({ user, onExitAdmin, notify }: AdminShellProps) {
               announcements={announcements}
               promoCodes={promoCodes}
               arenaConfig={arenaConfig}
+              notify={notify}
+            />
+          )}
+          {section === "SETTINGS" && (
+            <AdminPlatformPanel
+              platformConfig={platformConfig}
+              users={users}
               notify={notify}
             />
           )}

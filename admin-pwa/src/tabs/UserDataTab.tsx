@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Gift, ImageOff, KeyRound, ShieldBan, Trash2, Wallet } from "lucide-react";
+import { AlertTriangle, Gift, ImageOff, KeyRound, Lock, ShieldBan, Trash2, Unlock, Wallet } from "lucide-react";
 import { UserProfile, formatInr, formatTs } from "../types";
 import {
   adminBlockUser,
@@ -7,7 +7,8 @@ import {
   adminDeleteUser,
   adminGrantBonus,
   adminResetUserAvatar,
-  adminSetUserBalances
+  adminSetUserBalances,
+  adminUnlockAndEditProfile
 } from "../services/adminFirestore";
 
 interface Props {
@@ -34,6 +35,12 @@ export function UserDataTab({ users, notify }: Props) {
 
   const [deleteTarget, setDeleteTarget] = useState<UserProfile | null>(null);
   const [inspectAvatar, setInspectAvatar] = useState<UserProfile | null>(null);
+
+  const [editTarget, setEditTarget] = useState<UserProfile | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editIgn, setEditIgn] = useState("");
+  const [editUid, setEditUid] = useState("");
+  const [editLocked, setEditLocked] = useState(false);
 
   const filtered = users.filter(
     (u) =>
@@ -62,6 +69,8 @@ export function UserDataTab({ users, notify }: Props) {
         {filtered.map((u) => {
           const uid = u.userId || u.id;
           const isBanned = u.accountStatus === "BANNED";
+          const isLocked = Boolean(u.profileLocked);
+          const strikes = u.wrongClaims || 0;
           const initial = (u.name || "P").trim().charAt(0).toUpperCase();
           return (
             <div key={uid} className="rounded-2xl border border-slate-800 bg-slatecard p-4 space-y-3">
@@ -87,12 +96,23 @@ export function UserDataTab({ users, notify }: Props) {
                           {u.publicId}
                         </span>
                       )}
+                      {isLocked && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                          <Lock className="h-2.5 w-2.5" /> Identity Locked
+                        </span>
+                      )}
+                      {strikes > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-red-500/20 border border-red-400/40 px-2 py-0.5 text-[10px] font-bold text-red-300">
+                          <AlertTriangle className="h-2.5 w-2.5" /> Strikes: {strikes}/3
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs text-slate-300">
                       {u.email} &bull; {u.phone || "No phone"}
                     </div>
                     <div className="text-[11px] text-slate-400 mt-0.5">
                       Ref Code: <span className="text-sky-300 font-semibold">{u.referralCode}</span>
+                      {u.ffIgn ? ` • IGN: ${u.ffIgn} (${u.ffUid || "—"})` : ""}
                       {u.savedUpiId ? ` • UPI: ${u.savedUpiId}` : ""}
                       {u.savedBankAccount ? ` • Bank: ${u.savedBankAccount} (${u.savedBankIfsc || ""})` : ""}
                       {" • "}Joined {formatTs(u.createdAt)}
@@ -124,6 +144,18 @@ export function UserDataTab({ users, notify }: Props) {
               </div>
 
               <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => {
+                    setEditTarget(u);
+                    setEditName(u.name || "");
+                    setEditIgn(u.ffIgn || "");
+                    setEditUid(u.ffUid || "");
+                    setEditLocked(isLocked);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl bg-amber-500/15 border border-amber-500/40 px-3 py-1.5 text-xs font-bold text-amber-300"
+                >
+                  {isLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />} Profile Lock / Edit
+                </button>
                 <button
                   onClick={() => {
                     setBonusTarget(u);
@@ -408,6 +440,84 @@ export function UserDataTab({ users, notify }: Props) {
                 className="rounded-xl bg-slate-800 px-4 py-2 text-xs font-bold text-white"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Profile Lock & Identity Edit Modal */}
+      {editTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slatecard p-5 space-y-3">
+            <h3 className="text-base font-bold text-white">
+              Gaming Identity: {editTarget.name}
+            </h3>
+            <label className="block text-xs text-slate-400">
+              Display Name
+              <input
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-xs text-slate-400">
+                Free Fire IGN
+                <input
+                  value={editIgn}
+                  onChange={(e) => setEditIgn(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white"
+                />
+              </label>
+              <label className="block text-xs text-slate-400">
+                Free Fire UID
+                <input
+                  value={editUid}
+                  onChange={(e) => setEditUid(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white"
+                />
+              </label>
+            </div>
+            <label className="flex items-center justify-between rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2.5 text-xs text-white cursor-pointer">
+              <span>Lock Gaming Identity (prevent user edits)</span>
+              <input
+                type="checkbox"
+                checked={editLocked}
+                onChange={(e) => setEditLocked(e.target.checked)}
+                className="h-4 w-4 accent-amber-400"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                onClick={() => setEditTarget(null)}
+                className="rounded-xl px-4 py-2 text-sm text-slate-300"
+              >
+                Cancel
+              </button>
+              <button
+                disabled={busy || editName.trim().length < 2}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await adminUnlockAndEditProfile({
+                      targetUserId: editTarget.userId || editTarget.id,
+                      profileLocked: editLocked,
+                      name: editName,
+                      ffIgn: editIgn,
+                      ffUid: editUid
+                    });
+                    setEditTarget(null);
+                    notify(editLocked ? "Profile locked & updated." : "Profile unlocked & updated.");
+                  } catch (err) {
+                    notify((err as Error).message, true);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="rounded-xl bg-amber-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-40"
+              >
+                Save Identity
               </button>
             </div>
           </div>

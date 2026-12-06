@@ -8,6 +8,7 @@ import {
   LifeBuoy,
   LogOut,
   ShieldCheck,
+  Sparkles,
   Trophy,
   User as UserIcon,
   Wallet
@@ -26,25 +27,31 @@ import { TournamentDetailModal } from "./components/TournamentDetailModal";
 import { TournamentsTab } from "./components/TournamentsTab";
 import { WalletTab } from "./components/WalletTab";
 import { AdminShell } from "./components/admin/AdminShell";
-import { isAdminEmail } from "./components/admin/adminService";
+import { isAdminEmail, setActiveAdminEmail } from "./components/admin/adminService";
+import { BannedScreen } from "./components/ui/BannedScreen";
 import { BottomNav, MainNavTab } from "./components/ui/BottomNav";
+import { FestivalBannerStrip, FestivalOverlay } from "./components/ui/FestivalOverlay";
 import { CoinBadgeIcon } from "./components/ui/GamingCard";
+import { Modal } from "./components/ui/Modal";
 import { SplashScreen } from "./components/ui/SplashScreen";
 import {
   claimDailyReward,
   ensureLiveLobbiesAndSettle,
   ensureUserPublicId,
+  markNotificationRead,
   toggleFavoriteTournament
 } from "./services/playerFirestore";
 import {
   Announcement,
   AppConfig,
+  AppNotification,
   ArenaConfig,
   DEFAULT_GAME_FILTERS,
   DepositRequest,
   GameEntry,
   GameRound,
   LeaderboardEntry,
+  PlatformConfig,
   PromoCode,
   ReferralRecord,
   SupportTicket,
@@ -102,6 +109,7 @@ export default function App() {
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfig | null>(null);
   const [arenaConfig, setArenaConfig] = useState<ArenaConfig | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [promoCodes, setPromoCodes] = useState<PromoCode[]>([]);
@@ -117,8 +125,23 @@ export default function App() {
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [personalNotifs, setPersonalNotifs] = useState<AppNotification[]>([]);
+  const [broadcastNotifs, setBroadcastNotifs] = useState<AppNotification[]>([]);
+  const [readBroadcastIds, setReadBroadcastIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem("arenora_read_broadcasts");
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [celebrationNotif, setCelebrationNotif] = useState<AppNotification | null>(null);
+  const [, setAdminEpoch] = useState(0);
 
   const backfilledUidRef = useRef<string | null>(null);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const notifBootstrappedRef = useRef(false);
+  const promptDeclarationShownRef = useRef<Set<string>>(new Set());
 
   function notify(msg: string, isError = false) {
     setToast({ msg, isError });
@@ -177,14 +200,34 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    return onSnapshot(
+      doc(db, "app_config", "platform"),
+      (s) => {
+        setPlatformConfig(s.exists() ? ({ id: s.id, ...s.data() } as PlatformConfig) : null);
+      },
+      () => {}
+    );
+  }, []);
+
+  useEffect(() => {
     if (!user) {
       setProfile(null);
       setDeposits([]);
       setWithdrawals([]);
       setAllRegistrations([]);
+      setPersonalNotifs([]);
+      setBroadcastNotifs([]);
+      setCelebrationNotif(null);
       setLoadingTransactions(false);
       backfilledUidRef.current = null;
+      seenNotifIdsRef.current.clear();
+      notifBootstrappedRef.current = false;
+      promptDeclarationShownRef.current.clear();
       return;
+    }
+
+    if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
     }
 
     setLoadingTransactions(true);
@@ -195,6 +238,16 @@ export default function App() {
 
     const uid = user.uid;
     const unsubs = [
+      onSnapshot(
+        doc(db, "admins", "primary"),
+        (s) => {
+          if (s.exists()) {
+            setActiveAdminEmail((s.data() as { email?: string }).email);
+            setAdminEpoch((n) => n + 1);
+          }
+        },
+        () => {}
+      ),
       onSnapshot(doc(db, "users", uid), (s) => {
         setProfile(s.exists() ? ({ id: s.id, ...s.data() } as UserProfile) : null);
       }),
@@ -268,6 +321,26 @@ export default function App() {
             .map((d) => ({ id: d.id, ...d.data() } as SupportTicket))
             .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
         )
+      ),
+      onSnapshot(
+        query(collection(db, "notifications"), where("userId", "==", uid)),
+        (s) =>
+          setPersonalNotifs(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() } as AppNotification))
+              .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+          ),
+        () => {}
+      ),
+      onSnapshot(
+        query(collection(db, "notifications"), where("userId", "==", "ALL")),
+        (s) =>
+          setBroadcastNotifs(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() } as AppNotification))
+              .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+          ),
+        () => {}
       )
     ];
 
@@ -276,6 +349,85 @@ export default function App() {
       unsubs.forEach((u) => u());
     };
   }, [user]);
+
+  const notifications: AppNotification[] = [
+    ...personalNotifs,
+    ...broadcastNotifs.map((n) => ({
+      ...n,
+      read: Boolean(n.read || readBroadcastIds.includes(n.id))
+    }))
+  ].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+
+  useEffect(() => {
+    if (!user || notifications.length === 0) return;
+
+    if (!notifBootstrappedRef.current) {
+      notifications.forEach((n) => seenNotifIdsRef.current.add(n.id));
+      notifBootstrappedRef.current = true;
+      const unreadWin = notifications.find((n) => !n.read && n.type === "TOURNAMENT_WIN");
+      if (unreadWin) setCelebrationNotif(unreadWin);
+      return;
+    }
+
+    for (const n of notifications) {
+      if (seenNotifIdsRef.current.has(n.id)) continue;
+      seenNotifIdsRef.current.add(n.id);
+      if (!n.read) {
+        if (n.type === "TOURNAMENT_WIN") {
+          setCelebrationNotif(n);
+        }
+        if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+          if ("serviceWorker" in navigator) {
+            navigator.serviceWorker.ready
+              .then((reg) =>
+                reg.showNotification(n.title, {
+                  body: n.body,
+                  icon: "/logo.png",
+                  badge: "/logo.png"
+                })
+              )
+              .catch(() => {
+                try {
+                  new Notification(n.title, { body: n.body, icon: "/logo.png" });
+                } catch {
+                  // ignore
+                }
+              });
+          } else {
+            try {
+              new Notification(n.title, { body: n.body, icon: "/logo.png" });
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+    }
+  }, [user, notifications]);
+
+  useEffect(() => {
+    if (!user || tournaments.length === 0 || registrations.length === 0) return;
+
+    const checkEndedDeclarations = () => {
+      const nowMs = Date.now();
+      for (const reg of registrations) {
+        if ((reg.declaredResult || "NONE") !== "NONE") continue;
+        const t = tournaments.find((item) => item.id === reg.tournamentId);
+        if (!t || t.status !== "ENDED") continue;
+        const deadline =
+          t.resultDeadlineMillis || (t.endedAtMillis ? t.endedAtMillis + 15 * 60 * 1000 : 0);
+        if (deadline > 0 && nowMs >= deadline && !promptDeclarationShownRef.current.has(t.id)) {
+          promptDeclarationShownRef.current.add(t.id);
+          setDetailTournament(t);
+          break;
+        }
+      }
+    };
+
+    checkEndedDeclarations();
+    const timer = window.setInterval(checkEndedDeclarations, 10000);
+    return () => window.clearInterval(timer);
+  }, [user, tournaments, registrations]);
 
   // Backfill unique ARN###### ID & phone login index once per signed-in user
   useEffect(() => {
@@ -293,6 +445,29 @@ export default function App() {
       setPendingDeepTournamentId(null);
     }
   }, [pendingDeepTournamentId, tournaments]);
+
+  async function handleMarkNotificationRead(id: string) {
+    const target = notifications.find((n) => n.id === id);
+    if (!target) return;
+    if (target.userId === "ALL") {
+      setReadBroadcastIds((prev) => {
+        if (prev.includes(id)) return prev;
+        const next = [...prev, id].slice(-100);
+        try {
+          window.localStorage.setItem("arenora_read_broadcasts", JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      return;
+    }
+    try {
+      await markNotificationRead(id);
+    } catch {
+      // ignore
+    }
+  }
 
   async function handleClaimDaily() {
     try {
@@ -315,9 +490,13 @@ export default function App() {
 
   if (showSplash || !authReady) {
     return (
-      <SplashScreen
-        subtitle={isAdminRoute ? "Admin Control Panel" : "Free Fire Custom Rooms • Real INR Rewards"}
-      />
+      <>
+        <FestivalOverlay platformConfig={platformConfig} />
+        <SplashScreen
+          subtitle={isAdminRoute ? "Admin Control Panel" : "Free Fire Custom Rooms • Real INR Rewards"}
+          platformConfig={platformConfig}
+        />
+      </>
     );
   }
 
@@ -353,6 +532,7 @@ export default function App() {
   if (!user) {
     return (
       <>
+        <FestivalOverlay platformConfig={platformConfig} />
         {toast && (
           <div className="fixed top-4 left-1/2 z-50 -translate-x-1/2 rounded-2xl border border-[#7C83FF]/50 bg-[#1B1744] px-4 py-2.5 text-xs font-bold text-white shadow-2xl">
             {toast.msg}
@@ -364,10 +544,33 @@ export default function App() {
   }
 
   if (!profile) {
-    return <SplashScreen subtitle="Syncing your Real INR Arena wallet..." />;
+    return (
+      <>
+        <FestivalOverlay platformConfig={platformConfig} />
+        <SplashScreen
+          subtitle="Syncing your Real INR Arena wallet..."
+          platformConfig={platformConfig}
+        />
+      </>
+    );
   }
 
   const isAdmin = isAdminEmail(user.email);
+
+  if (profile.accountStatus === "BANNED" && !isAdmin) {
+    return (
+      <>
+        <FestivalOverlay platformConfig={platformConfig} />
+        {toast && (
+          <div className="fixed top-4 left-1/2 z-50 -translate-x-1/2 rounded-2xl border border-[#EF4444]/50 bg-[#1B1744] px-4 py-2.5 text-xs font-bold text-white shadow-2xl">
+            {toast.msg}
+          </div>
+        )}
+        <BannedScreen profile={profile} tickets={tickets} notify={notify} />
+      </>
+    );
+  }
+
   const totalInr =
     (profile.depositBalance || 0) + (profile.winningBalance || 0) + (profile.bonusBalance || 0);
   const gameFilters =
@@ -387,6 +590,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen arena-bg text-white lg:flex">
+      <FestivalOverlay platformConfig={platformConfig} />
       {/* Desktop Left Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:justify-between border-r border-white/[0.06] bg-[#15123A]/95 p-4 sticky top-0 h-screen">
         <div className="space-y-6">
@@ -467,6 +671,8 @@ export default function App() {
       <div className="flex-1 min-w-0">
         <HeaderBar
           profile={profile}
+          notifications={notifications}
+          onMarkNotificationRead={handleMarkNotificationRead}
           onOpenHome={() => setTab("HOME")}
           onOpenWallet={() => setTab("WALLET")}
           onOpenProfile={() => setTab("PROFILE")}
@@ -475,6 +681,8 @@ export default function App() {
 
         <main className="mx-auto max-w-2xl lg:max-w-5xl px-4 pt-4 pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-8 space-y-4">
           <InstallPrompt />
+
+          <FestivalBannerStrip platformConfig={platformConfig} />
 
           {toast && (
             <div
@@ -485,12 +693,6 @@ export default function App() {
               }`}
             >
               {toast.msg}
-            </div>
-          )}
-
-          {profile.accountStatus === "BANNED" && (
-            <div className="rounded-2xl border border-[#EF4444]/50 bg-[#EF4444]/15 p-4 text-xs font-semibold text-white">
-              Your account is currently restricted by Arena Admins. Please contact Support.
             </div>
           )}
 
@@ -578,6 +780,7 @@ export default function App() {
             <ProfileTab
               profile={profile}
               referrals={referrals}
+              platformConfig={platformConfig}
               isAdmin={isAdmin}
               onOpenAdmin={() => navigateToPath("/admin")}
               notify={notify}
@@ -638,6 +841,41 @@ export default function App() {
         onClose={() => setDetailTournament(null)}
         notify={notify}
       />
+
+      <Modal
+        open={Boolean(celebrationNotif)}
+        onClose={() => {
+          if (celebrationNotif) handleMarkNotificationRead(celebrationNotif.id);
+          setCelebrationNotif(null);
+        }}
+        title="Congratulations, Champion!"
+        subtitle="Tournament Prize Credited"
+      >
+        {celebrationNotif && (
+          <div className="space-y-4 text-center py-2">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-[#FFC933]/50 bg-[#FFC933]/15 text-[#FFC933] shadow-[0_0_24px_rgba(255,201,51,0.35)]">
+              <Trophy className="h-9 w-9" />
+            </div>
+            <div className="space-y-1">
+              <div className="font-display text-base font-black text-white">
+                {celebrationNotif.title}
+              </div>
+              <p className="text-xs text-[#8F8CB8]">{celebrationNotif.body}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                handleMarkNotificationRead(celebrationNotif.id);
+                setCelebrationNotif(null);
+                setTab("WALLET");
+              }}
+              className="touch-target flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#FFC933] to-[#F59E0B] py-3 font-display text-xs font-black text-[#0D0B24] shadow-lg"
+            >
+              <Sparkles className="h-4 w-4" /> Collect &amp; Celebrate
+            </button>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

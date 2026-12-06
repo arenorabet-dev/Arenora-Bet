@@ -33,7 +33,12 @@ export function TournamentRow({
             {t.status === "LIVE" && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[#22C55E]/15 px-2 py-0.5 text-[10px] font-bold text-[#22C55E] border border-[#22C55E]/30">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#22C55E] animate-pulse" />
-                LIVE
+                Match Live
+              </span>
+            )}
+            {t.status === "ENDED" && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#FFC933]/15 px-2 py-0.5 text-[10px] font-bold text-[#FFC933] border border-[#FFC933]/35">
+                Result Declaration
               </span>
             )}
             <span className="rounded-md bg-[#241F57] px-2 py-0.5 text-[10px] font-semibold text-[#7C83FF]">
@@ -48,7 +53,7 @@ export function TournamentRow({
           </div>
         </button>
 
-        {/* Right 3 rounded pill buttons: [Entry] [Prize] [JOIN] */}
+        {/* Right 3 rounded pill buttons: [Entry] [Prize] [JOIN NOW] */}
         <div className="flex items-center gap-1.5 shrink-0">
           <div className="rounded-xl bg-[#15123A] border border-white/[0.06] px-2 py-1.5 text-center min-w-[54px]">
             <div className="text-[9px] uppercase text-[#8F8CB8]">Entry</div>
@@ -79,7 +84,7 @@ export function TournamentRow({
                   : "bg-gradient-to-r from-[#7C83FF] to-[#A855F7] text-white gaming-glow-btn"
             }`}
           >
-            {isJoined ? "JOINED" : isFull ? "FULL" : t.status !== "UPCOMING" ? "VIEW" : "JOIN"}
+            {isJoined ? "JOINED" : isFull ? "FULL" : t.status !== "UPCOMING" ? "VIEW" : "JOIN NOW"}
           </button>
         </div>
       </div>

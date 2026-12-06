@@ -113,7 +113,7 @@ export function SupportTab({ profile, tickets, notify }: Props) {
               <p className="text-xs text-white/85">{t.message}</p>
               {t.adminReply && (
                 <div className="mt-2 rounded-xl border border-[#22C55E]/30 bg-[#22C55E]/10 p-2.5 text-xs text-[#22C55E]">
-                  <strong>Admin Reply:</strong> {t.adminReply}
+                  <strong>Arenora Support:</strong> {t.adminReply}
                 </div>
               )}
             </div>

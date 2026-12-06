@@ -20,12 +20,13 @@ import {
   X
 } from "lucide-react";
 import { auth, db } from "./firebase";
-import { syncLiveGameRounds } from "./services/adminFirestore";
+import { isAdminEmail, setActiveAdminEmail, syncLiveGameRounds } from "./services/adminFirestore";
 import { InstallPwaBanner } from "./components/InstallPwaBanner";
 import { OverviewTab } from "./tabs/OverviewTab";
 import { PaymentsTab } from "./tabs/PaymentsTab";
 import { FreeFireTab } from "./tabs/FreeFireTab";
 import { GamePoolTab } from "./tabs/GamePoolTab";
+import { PlatformTab } from "./tabs/PlatformTab";
 import { PromoBonusTab } from "./tabs/PromoBonusTab";
 import { UserDataTab } from "./tabs/UserDataTab";
 import { ReferralsTab } from "./tabs/ReferralsTab";
@@ -37,6 +38,7 @@ import {
   DepositRequest,
   GameEntry,
   GameRound,
+  PlatformConfig,
   PromoCode,
   ReferralRecord,
   ReferralSettings,
@@ -57,6 +59,7 @@ type AdminSection =
   | "PROMO_BONUS"
   | "USERS"
   | "REFERRALS"
+  | "PLATFORM"
   | "TICKETS";
 
 export default function App() {
@@ -71,6 +74,7 @@ export default function App() {
   const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
 
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfig | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [promoCodes, setPromoCodes] = useState<PromoCode[]>([]);
   const [deposits, setDeposits] = useState<DepositRequest[]>([]);
@@ -84,6 +88,7 @@ export default function App() {
   const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [adminEpoch, setAdminEpoch] = useState(0);
 
   function notify(msg: string, isError = false) {
     setToast({ msg, isError });
@@ -99,7 +104,19 @@ export default function App() {
     });
   }, []);
 
-  const isAdmin = Boolean(user) && user?.email?.toLowerCase() === "arenorabet@gmail.com";
+  useEffect(() => {
+    if (!user) return;
+    return onSnapshot(
+      doc(db, "admins", "primary"),
+      (s) => {
+        if (s.exists()) setActiveAdminEmail(String(s.get("email") || ""));
+        setAdminEpoch((n) => n + 1);
+      },
+      () => {}
+    );
+  }, [user]);
+
+  const isAdmin = adminEpoch >= 0 && isAdminEmail(user?.email);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -114,6 +131,13 @@ export default function App() {
           setAppConfig(s.exists() ? ({ id: s.id, ...s.data() } as AppConfig) : null);
         },
         onErr("Config")
+      ),
+      onSnapshot(
+        doc(db, "app_config", "platform"),
+        (s) => {
+          setPlatformConfig(s.exists() ? ({ id: s.id, ...s.data() } as PlatformConfig) : null);
+        },
+        () => {}
       ),
       onSnapshot(
         query(collection(db, "announcements"), orderBy("createdAt", "desc")),
@@ -253,8 +277,7 @@ export default function App() {
             {user && !isAdmin ? (
               <div className="space-y-3 rounded-2xl border border-red-500/40 bg-red-950/30 p-4 text-sm text-red-200">
                 <p>
-                  Signed in as <strong>{user.email}</strong>. Admin access is restricted exclusively to{" "}
-                  <strong>arenorabet@gmail.com</strong>.
+                  Signed in as <strong>{user.email}</strong>. Admin access is restricted exclusively to the authorized Administrator account.
                 </p>
                 <button
                   onClick={() => signOut(auth)}
@@ -272,7 +295,7 @@ export default function App() {
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="arenorabet@gmail.com"
+                    placeholder="Enter authorized admin email"
                     className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3.5 py-2.5 text-sm text-white outline-none focus:border-amber-500"
                   />
                 </label>
@@ -320,6 +343,7 @@ export default function App() {
     { id: "PROMO_BONUS", label: "Promo & Bonus", group: "Growth & Users", icon: <Tag className="h-4 w-4" /> },
     { id: "USERS", label: "User Data", group: "Growth & Users", icon: <Users className="h-4 w-4" /> },
     { id: "REFERRALS", label: "Referrals", group: "Growth & Users", icon: <Gift className="h-4 w-4" /> },
+    { id: "PLATFORM", label: "Themes, APK & Alerts", group: "Growth & Users", icon: <Sparkles className="h-4 w-4" /> },
     { id: "TICKETS", label: "Tickets & Logs", group: "Growth & Users", icon: <FileText className="h-4 w-4" /> }
   ];
 
@@ -513,6 +537,9 @@ export default function App() {
           {section === "USERS" && <UserDataTab users={users} notify={notify} />}
           {section === "REFERRALS" && (
             <ReferralsTab settings={refSettings} referrals={referrals} notify={notify} />
+          )}
+          {section === "PLATFORM" && (
+            <PlatformTab platformConfig={platformConfig} users={users} notify={notify} />
           )}
           {section === "TICKETS" && <TicketsLogsTab tickets={tickets} logs={logs} notify={notify} />}
         </main>

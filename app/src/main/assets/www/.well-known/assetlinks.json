@@ -1,0 +1,13 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.aistudio.arenorabet.x7k9pm",
+      "sha256_cert_fingerprints": [
+        "12:05:0F:D2:6B:A2:CE:D4:08:D7:27:5C:F0:B0:16:BC:4C:CD:E1:8A:43:83:14:12:36:2F:AC:DB:70:65:2D:8F",
+        "REPLACE_WITH_YOUR_ARENORA_RELEASE_KEYSTORE_SHA256_FINGERPRINT"
+      ]
+    }
+  }
+]

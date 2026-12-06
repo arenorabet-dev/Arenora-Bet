@@ -91,7 +91,7 @@ define(['./workbox-a78cd035'], (function (workbox) { 'use strict';
     "revision": "95ce2ec90d59e6ee3b6101e11a7594c6"
   }, {
     "url": "index.html",
-    "revision": "0af52cc622cc4b2e894625e13bc9432b"
+    "revision": "2923f66fe0b15e1596dc452d00cb9ac9"
   }, {
     "url": "admin-manifest.webmanifest",
     "revision": "db99120b9fb77ca038d3265ddd60c270"
@@ -99,10 +99,10 @@ define(['./workbox-a78cd035'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-BBnX5xw4.js",
     "revision": null
   }, {
-    "url": "assets/index-b_D400WY.js",
+    "url": "assets/index-CTg25TBt.css",
     "revision": null
   }, {
-    "url": "assets/index-Bs7QMcHw.css",
+    "url": "assets/index-C91RBTYt.js",
     "revision": null
   }, {
     "url": "icons/maskable-512.png",

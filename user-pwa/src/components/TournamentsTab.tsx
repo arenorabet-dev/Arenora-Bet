@@ -78,8 +78,8 @@ export function TournamentsTab({
   const filtered = tournaments.filter((t) => {
     const gName = (t.gameName || "Free Fire").toLowerCase();
     if (subTab === "RESULTS") {
-      if (t.status !== "COMPLETED") return false;
-    } else if (pillTab === "LIVE" && t.status !== "LIVE") {
+      if (t.status !== "COMPLETED" && t.status !== "ENDED") return false;
+    } else if (pillTab === "LIVE" && t.status !== "LIVE" && t.status !== "ENDED") {
       return false;
     } else if (pillTab === "UPCOMING" && t.status !== "UPCOMING") {
       return false;

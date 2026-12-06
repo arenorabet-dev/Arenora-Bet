@@ -19,6 +19,18 @@ export interface AppConfig {
   dailyBetLimit: number;
 }
 
+export interface PlatformConfig {
+  id: string;
+  apkUrl?: string;
+  apkVersion?: string;
+  apkReleaseNotes?: string;
+  festivalTheme?: string;
+  festivalStartAt?: string;
+  festivalEndAt?: string;
+  festivalBannerText?: string;
+  updatedAt?: Timestamp | null;
+}
+
 export interface GameFilterItem {
   id: string;
   name: string;
@@ -89,6 +101,12 @@ export interface UserProfile {
   avatarUrl?: string;
   role: string;
   accountStatus: string;
+  banReason?: string;
+  wrongClaims?: number;
+  profileLocked?: boolean;
+  deviceId?: string;
+  dailyBetDate?: string;
+  dailyBetTotal?: number;
   kycStatus: string;
   depositBalance: number;
   winningBalance: number;
@@ -214,7 +232,10 @@ export interface Tournament {
   maxSlots: number;
   filledSlots: number;
   startTimeLabel: string;
-  status: "UPCOMING" | "LIVE" | "COMPLETED" | "CANCELLED";
+  status: "UPCOMING" | "LIVE" | "ENDED" | "COMPLETED" | "CANCELLED";
+  endedAtMillis?: number;
+  resultDeadlineMillis?: number;
+  winnerDeclaredAtMillis?: number;
   roomId: string;
   roomPassword: string;
   roomReleased: boolean;
@@ -227,12 +248,37 @@ export interface TournamentRegistration {
   tournamentId: string;
   userId: string;
   userName: string;
+  userAvatar?: string;
+  userPublicId?: string;
   ign: string;
   uid: string;
   entryFeePaid: number;
   position?: number;
   kills: number;
   prizeWon: number;
+  declaredResult?: "NONE" | "WIN" | "LOSS";
+  resultScreenshotBase64?: string;
+  declaredAtMillis?: number;
+  verificationStatus?: "PENDING" | "VERIFIED_WIN" | "VERIFIED_LOSS" | "FALSE_CLAIM";
+  createdAt?: Timestamp | null;
+}
+
+export interface AppNotification {
+  id: string;
+  userId: string;
+  title: string;
+  body: string;
+  type: string;
+  read: boolean;
+  createdAt?: Timestamp | null;
+}
+
+export interface PublicActivityItem {
+  id: string;
+  maskedId: string;
+  actionText: string;
+  amountInr: number;
+  category: "WIN" | "TOURNAMENT" | "GAME";
   createdAt?: Timestamp | null;
 }
 

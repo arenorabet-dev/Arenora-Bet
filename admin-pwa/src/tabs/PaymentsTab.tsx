@@ -28,6 +28,7 @@ export function PaymentsTab({ appConfig, deposits, withdrawals, notify }: Props)
   const [numberDrawEnabled, setNumberDrawEnabled] = useState(true);
   const [busy, setBusy] = useState(false);
 
+  const [subTab, setSubTab] = useState<"DEPOSITS" | "WITHDRAWALS" | "CONFIG">("DEPOSITS");
   const [depRemarks, setDepRemarks] = useState<Record<string, string>>({});
   const [wdUtrs, setWdUtrs] = useState<Record<string, string>>({});
   const [wdRemarks, setWdRemarks] = useState<Record<string, string>>({});
@@ -102,7 +103,38 @@ export function PaymentsTab({ appConfig, deposits, withdrawals, notify }: Props)
   const pendingWd = withdrawals.filter((w) => w.status === "PENDING");
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-800 bg-obsidian-deep p-1">
+        <button
+          type="button"
+          onClick={() => setSubTab("DEPOSITS")}
+          className={`rounded-xl py-2.5 text-xs font-bold transition ${
+            subTab === "DEPOSITS" ? "bg-emerald-500 text-slate-950" : "text-slate-300 hover:text-white"
+          }`}
+        >
+          Deposits ({pendingDep.length} Pending)
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab("WITHDRAWALS")}
+          className={`rounded-xl py-2.5 text-xs font-bold transition ${
+            subTab === "WITHDRAWALS" ? "bg-amber-500 text-slate-950" : "text-slate-300 hover:text-white"
+          }`}
+        >
+          Withdrawals ({pendingWd.length} Pending)
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab("CONFIG")}
+          className={`rounded-xl py-2.5 text-xs font-bold transition ${
+            subTab === "CONFIG" ? "bg-sky-500 text-slate-950" : "text-slate-300 hover:text-white"
+          }`}
+        >
+          UPI &amp; Crypto Config
+        </button>
+      </div>
+
+      {subTab === "CONFIG" && (
       <form onSubmit={handleSaveConfig} className="rounded-2xl border border-emerald-500/35 bg-slatecard p-4 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-white">UPI, Crypto (USDT) &amp; Wallet Limits</h2>
@@ -237,7 +269,9 @@ export function PaymentsTab({ appConfig, deposits, withdrawals, notify }: Props)
           <span>Save Payment &amp; Crypto Settings</span>
         </button>
       </form>
+      )}
 
+      {subTab === "DEPOSITS" && (
       <div className="space-y-3">
         <h3 className="text-base font-bold text-white">Pending UPI &amp; Crypto Deposits ({pendingDep.length})</h3>
         {pendingDep.length === 0 ? (
@@ -336,7 +370,9 @@ export function PaymentsTab({ appConfig, deposits, withdrawals, notify }: Props)
           })
         )}
       </div>
+      )}
 
+      {subTab === "WITHDRAWALS" && (
       <div className="space-y-3">
         <h3 className="text-base font-bold text-white">Pending Withdrawals ({pendingWd.length})</h3>
         {pendingWd.length === 0 ? (
@@ -411,6 +447,7 @@ export function PaymentsTab({ appConfig, deposits, withdrawals, notify }: Props)
           })
         )}
       </div>
+      )}
 
       {receiptPreview && (
         <div

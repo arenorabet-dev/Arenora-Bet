@@ -25,6 +25,24 @@ import {
 } from "../types";
 import { getCurrentWeekKey } from "../utils/avatars";
 
+export function maskArnId(publicId?: string, uid = ""): string {
+  const clean = (publicId || "").trim().toUpperCase();
+  if (/^ARN[0-9]{6}$/.test(clean)) {
+    return `ARN***${clean.slice(-3)}`;
+  }
+  const digits = uid.replace(/\D/g, "");
+  const tail = (digits + "850").slice(-3);
+  return `ARN***${tail}`;
+}
+
+export function getTodayIstKey(): string {
+  const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  const y = ist.getUTCFullYear();
+  const m = String(ist.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(ist.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 function requireUser() {
   const u = auth.currentUser;
   if (!u) throw new Error("Please sign in to continue.");
@@ -98,6 +116,58 @@ async function pickAvailablePublicId(): Promise<string> {
   return `ARN${suffix}`;
 }
 
+const DISPOSABLE_DOMAINS = new Set([
+  "mailinator.com",
+  "tempmail.com",
+  "temp-mail.org",
+  "10minutemail.com",
+  "guerrillamail.com",
+  "yopmail.com",
+  "throwawaymail.com",
+  "getnada.com",
+  "trashmail.com",
+  "fakeinbox.com",
+  "sharklasers.com",
+  "dispostable.com",
+  "maildrop.cc",
+  "mohmal.com",
+  "mintemail.com",
+  "emailondeck.com",
+  "burnermail.io",
+  "guerrillamailblock.com"
+]);
+
+export function isDisposableEmail(emailRaw: string): boolean {
+  const domain = emailRaw.trim().toLowerCase().split("@")[1] || "";
+  if (!domain) return false;
+  return DISPOSABLE_DOMAINS.has(domain);
+}
+
+export function getDeviceHash(): string {
+  try {
+    let token = localStorage.getItem("arenora_device_id");
+    if (!token) {
+      token =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem("arenora_device_id", token);
+    }
+    const raw = `${token}_${navigator.userAgent || "ua"}_${screen?.width || 0}x${screen?.height || 0}`;
+    let h1 = 0x811c9dc5;
+    let h2 = 0xdeadbeef;
+    for (let i = 0; i < raw.length; i++) {
+      const c = raw.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 0x01000193);
+      h2 = Math.imul(h2 ^ c, 0x85ebca6b);
+    }
+    const hex = `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+    return `dev_${hex}`;
+  } catch {
+    return "dev_fallback_0001";
+  }
+}
+
 export async function createPlayerAccount(params: {
   name: string;
   email: string;
@@ -112,12 +182,29 @@ export async function createPlayerAccount(params: {
   const cleanPhone = params.phone.replace(/\D/g, "").slice(-10);
 
   if (name.length < 2 || name.length > 50) throw new Error("Full name must be 2–50 characters.");
-  if (!email.includes("@")) throw new Error("Enter a valid email address.");
+  if (!email.includes("@") || !email.split("@")[1]?.includes(".")) {
+    throw new Error("Enter a valid email address.");
+  }
+  if (isDisposableEmail(email)) {
+    throw new Error("Temporary or disposable email domains are not allowed.");
+  }
   if (params.password.length < 8) throw new Error("Password must be at least 8 characters.");
   if (!/^[6-9][0-9]{9}$/.test(cleanPhone)) throw new Error("Enter a valid 10-digit mobile number.");
   if (!params.ageAndStateDeclared) throw new Error("Age confirmation is required.");
   if (!params.tcAccepted) throw new Error("Please accept the Terms & Fair Play Policy.");
 
+  try {
+    const checkMx = httpsCallable<{ email: string }, { valid: boolean }>(functions, "validateEmailMx");
+    await checkMx({ email });
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || "";
+    if (code.includes("failed-precondition") || code.includes("invalid-argument")) {
+      throw new Error((err as Error).message || "Email domain cannot receive mail.");
+    }
+    // Otherwise Cloud Function not deployed / offline -> continue with client-side validation
+  }
+
+  const deviceHash = getDeviceHash();
   const cred = await createUserWithEmailAndPassword(auth, email, params.password);
   const uid = cred.user.uid;
   const myRefCode = `AR${uid.slice(0, 4).toUpperCase()}${Math.floor(100 + Math.random() * 899)}`;
@@ -141,14 +228,34 @@ export async function createPlayerAccount(params: {
     await runTransaction(db, async (tx) => {
       const phoneRef = doc(db, "phone_index", cleanPhone);
       const arnRef = doc(db, "user_ids", publicId);
+      const devRef = doc(db, "device_accounts", deviceHash);
       const phoneSnap = await tx.get(phoneRef);
       const arnSnap = await tx.get(arnRef);
+      const devSnap = await tx.get(devRef);
 
       if (phoneSnap.exists()) {
         throw new Error("This mobile number is already registered.");
       }
       if (arnSnap.exists()) {
         throw new Error("Temporary ID collision. Please tap Create Account again.");
+      }
+      if (devSnap.exists()) {
+        const count = Number(devSnap.get("accountCount") || 0);
+        if (count >= 3) {
+          throw new Error("Maximum 3 accounts allowed on this device.");
+        }
+        const prevIds = (devSnap.get("userIds") as string[]) || [];
+        tx.update(devRef, {
+          accountCount: count + 1,
+          userIds: [...prevIds.slice(0, 2), uid],
+          updatedAt: serverTimestamp()
+        });
+      } else {
+        tx.set(devRef, {
+          accountCount: 1,
+          userIds: [uid],
+          updatedAt: serverTimestamp()
+        });
       }
 
       tx.set(phoneRef, {
@@ -178,6 +285,10 @@ export async function createPlayerAccount(params: {
         avatarUrl: "",
         role: "USER",
         accountStatus: "ACTIVE",
+        banReason: "",
+        wrongClaims: 0,
+        profileLocked: false,
+        deviceId: deviceHash,
         kycStatus: "UNVERIFIED",
         depositBalance: 0,
         winningBalance: 0,
@@ -308,6 +419,9 @@ export async function ensureUserPublicId(profile: UserProfile): Promise<void> {
 
 export async function savePresetAvatar(presetUrl: string, profile: UserProfile): Promise<void> {
   const user = requireUser();
+  if (profile.profileLocked) {
+    throw new Error("Profile is locked. Contact Arenora Support to update your avatar.");
+  }
   if (!presetUrl.startsWith("data:image/")) {
     throw new Error("Invalid preset avatar format.");
   }
@@ -339,6 +453,9 @@ export async function uploadAndSaveAvatar(
   profile: UserProfile
 ): Promise<string> {
   const user = requireUser();
+  if (profile.profileLocked) {
+    throw new Error("Profile is locked. Contact Arenora Support to update your avatar.");
+  }
   let finalUrl = fallbackDataUrl;
   try {
     const fileRef = storageRef(storage, `avatars/${user.uid}/avatar.webp`);
@@ -514,12 +631,25 @@ export async function placeGameEntry(params: {
   await runTransaction(db, async (tx) => {
     const userRef = doc(db, "users", user.uid);
     const roundRef = doc(db, "game_rounds", round.id);
+    const cfgRef = doc(db, "app_config", "payments");
     const uSnap = await tx.get(userRef);
     const rSnap = await tx.get(roundRef);
+    const cfgSnap = await tx.get(cfgRef);
 
     if (!uSnap.exists()) throw new Error("User profile missing.");
     if (uSnap.get("accountStatus") === "BANNED") throw new Error("Account is blocked.");
     if (!rSnap.exists() || rSnap.get("status") !== "OPEN") throw new Error("Round is no longer open.");
+
+    const dailyLimit = cfgSnap.exists() ? Number(cfgSnap.get("dailyBetLimit") || 25000) : 25000;
+    const todayKey = getTodayIstKey();
+    const prevDate = String(uSnap.get("dailyBetDate") || "");
+    const prevTotal = prevDate === todayKey ? Number(uSnap.get("dailyBetTotal") || 0) : 0;
+    if (prevTotal + stake > dailyLimit) {
+      const remaining = Math.max(0, Math.floor(dailyLimit - prevTotal));
+      throw new Error(
+        `Daily bet limit of ₹${dailyLimit} exceeded. Remaining today: ₹${remaining}.`
+      );
+    }
 
     const dep = Number(uSnap.get("depositBalance") || 0);
     const win = Number(uSnap.get("winningBalance") || 0);
@@ -545,6 +675,8 @@ export async function placeGameEntry(params: {
       bonusBalance: Math.round((bon - maxBonusUse) * 100) / 100,
       xp: nextXp,
       matchesPlayed: nextPlayed,
+      dailyBetDate: todayKey,
+      dailyBetTotal: Math.round((prevTotal + stake) * 100) / 100,
       updatedAt: serverTimestamp()
     });
 
@@ -575,6 +707,14 @@ export async function placeGameEntry(params: {
         250
       ),
       status: "COMPLETED",
+      createdAt: serverTimestamp()
+    });
+
+    tx.set(doc(collection(db, "public_activity")), {
+      maskedId: maskArnId(String(uSnap.get("publicId") || ""), user.uid),
+      actionText: `placed ₹${stake} on ${round.title.replace(/@/g, "")} (${sel})`.slice(0, 120),
+      amountInr: stake,
+      category: "GAME",
       createdAt: serverTimestamp()
     });
   });
@@ -649,12 +789,24 @@ export async function joinTournament(params: {
       tournamentId: t.id,
       userId: user.uid,
       userName: String(uSnap.get("name") || "Player"),
+      userAvatar: String(uSnap.get("avatarUrl") || "").slice(0, 290000),
+      userPublicId: String(uSnap.get("publicId") || "").slice(0, 20),
       ign,
       uid: ffUid,
       entryFeePaid: fee,
       position: 0,
       kills: 0,
       prizeWon: 0,
+      declaredResult: "NONE",
+      verificationStatus: "PENDING",
+      createdAt: serverTimestamp()
+    });
+
+    tx.set(doc(collection(db, "public_activity")), {
+      maskedId: maskArnId(String(uSnap.get("publicId") || ""), user.uid),
+      actionText: `joined ${t.title}`.slice(0, 120),
+      amountInr: fee,
+      category: "TOURNAMENT",
       createdAt: serverTimestamp()
     });
 
@@ -673,6 +825,42 @@ export async function joinTournament(params: {
       });
     }
   });
+}
+
+export async function submitTournamentResultDeclaration(params: {
+  tournamentId: string;
+  declaredResult: "WIN" | "LOSS";
+  screenshotBase64?: string;
+}) {
+  const user = requireUser();
+  const regId = `${params.tournamentId}_${user.uid}`;
+  const cleanShot = (params.screenshotBase64 || "").trim();
+  if (params.declaredResult === "WIN" && cleanShot.length < 30) {
+    throw new Error("Please upload your match result screenshot to declare WIN.");
+  }
+  if (cleanShot.length > 290000) {
+    throw new Error("Screenshot is too large. Please try another image.");
+  }
+
+  const regRef = doc(db, "tournament_registrations", regId);
+  const snap = await getDoc(regRef);
+  if (!snap.exists()) throw new Error("You are not registered in this tournament.");
+  if (snap.get("declaredResult") && snap.get("declaredResult") !== "NONE") {
+    throw new Error("You have already submitted your result for this match.");
+  }
+
+  await updateDoc(regRef, {
+    declaredResult: params.declaredResult,
+    resultScreenshotBase64: params.declaredResult === "WIN" ? cleanShot : "",
+    declaredAtMillis: Date.now()
+  });
+}
+
+export async function markNotificationRead(notifId: string) {
+  requireUser();
+  await updateDoc(doc(db, "notifications", notifId), {
+    read: true
+  }).catch(() => {});
 }
 
 export async function submitDepositRequest(params: {
@@ -1050,6 +1238,7 @@ export async function updateGamingProfile(params: {
   phone: string;
   ffIgn: string;
   ffUid: string;
+  profileLocked?: boolean;
   publicId?: string;
   avatarUrl?: string;
   xp?: number;
@@ -1064,11 +1253,22 @@ export async function updateGamingProfile(params: {
   const cleanUid = params.ffUid.trim().slice(0, 24);
   if (cleanName.length < 2) throw new Error("Display name must be at least 2 characters.");
 
+  const shouldLock = Boolean(params.profileLocked || (cleanIgn.length >= 2 && cleanUid.length >= 5));
+
+  if (params.profileLocked) {
+    await updateDoc(doc(db, "users", user.uid), {
+      phone: params.phone.trim().slice(0, 24),
+      updatedAt: serverTimestamp()
+    });
+    return;
+  }
+
   await updateDoc(doc(db, "users", user.uid), {
     name: cleanName,
     phone: params.phone.trim().slice(0, 24),
     ffIgn: cleanIgn,
     ffUid: cleanUid,
+    profileLocked: shouldLock,
     updatedAt: serverTimestamp()
   });
 

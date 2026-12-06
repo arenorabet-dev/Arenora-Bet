@@ -183,6 +183,25 @@
   animation: navLabelIn 240ms ease-out forwards;
 }
 
+@keyframes tickerScroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.ticker-track {
+  display: flex;
+  width: max-content;
+  animation: tickerScroll 28s linear infinite;
+}
+
+.ticker-track:hover {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .gaming-card,
   .gaming-card-interactive,
@@ -199,7 +218,8 @@
   .loading-bar-fill,
   .nav-active-orb,
   .nav-active-ripple,
-  .nav-active-label {
+  .nav-active-label,
+  .ticker-track {
     animation: none !important;
   }
 }

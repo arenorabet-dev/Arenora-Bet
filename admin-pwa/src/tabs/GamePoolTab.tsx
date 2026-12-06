@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { RefreshCw, Sparkles, Gavel, Dices, Timer } from "lucide-react";
+import { RefreshCw, Sparkles, Gavel, Dices, Timer, Search, History } from "lucide-react";
 import {
   GameEntry,
   GameRound,
   formatInr,
+  formatTs,
   summarizeRoundPool
 } from "../types";
 import {
@@ -14,6 +15,13 @@ import {
   syncLiveGameRounds,
   triggerAutoSettleExpired
 } from "../services/adminFirestore";
+
+function getDigitChipColor(digit: string): string {
+  const d = parseInt(digit, 10);
+  if (d === 0) return "linear-gradient(135deg, #EF4444 50%, #A855F7 50%)";
+  if (d === 5) return "linear-gradient(135deg, #22C55E 50%, #A855F7 50%)";
+  return d % 2 === 1 ? "#22C55E" : "#EF4444";
+}
 
 interface Props {
   gameType: "BIG_SMALL" | "COLOR_PREDICTION" | "NUMBER_DRAW";
@@ -26,6 +34,8 @@ export function GamePoolTab({ gameType, rounds, allEntries, notify }: Props) {
   const [busy, setBusy] = useState(false);
   const [nowMs, setNowMs] = useState(Date.now());
   const [manualOutcomes, setManualOutcomes] = useState<Record<string, string>>({});
+  const [historyDate, setHistoryDate] = useState("");
+  const [historyQuery, setHistoryQuery] = useState("");
 
   const [rMarket, setRMarket] = useState(
     gameType === "BIG_SMALL" ? "BS_3M" : gameType === "COLOR_PREDICTION" ? "CP_3M" : "GALI"
@@ -57,7 +67,22 @@ export function GamePoolTab({ gameType, rounds, allEntries, notify }: Props) {
 
   const filteredRounds = rounds.filter((r) => r.gameType === gameType);
   const openRounds = filteredRounds.filter((r) => r.status === "OPEN");
-  const settledRounds = filteredRounds.filter((r) => r.status === "SETTLED").slice(0, 6);
+  const settledRounds = filteredRounds.filter((r) => {
+    if (r.status !== "SETTLED") return false;
+    if (historyDate && r.createdAt?.toDate) {
+      if (r.createdAt.toDate().toISOString().slice(0, 10) !== historyDate) return false;
+    }
+    const q = historyQuery.trim().toLowerCase();
+    if (q) {
+      const rEntries = allEntries.filter((e) => e.roundId === r.id);
+      const matchPeriod = r.periodCode.toLowerCase().includes(q) || (r.winningOutcome || "").toLowerCase().includes(q);
+      const matchEntry = rEntries.some(
+        (e) => e.userId.toLowerCase().includes(q) || e.selection.toLowerCase().includes(q)
+      );
+      return matchPeriod || matchEntry;
+    }
+    return true;
+  });
 
   const sectionLabel =
     gameType === "BIG_SMALL"
@@ -326,8 +351,13 @@ export function GamePoolTab({ gameType, rounds, allEntries, notify }: Props) {
                                   : "border-slate-800 bg-obsidian-deep"
                             }`}
                           >
-                            <div className="text-sm font-extrabold text-white">{o.outcome}</div>
-                            <div className="text-[11px] text-amber-300 tabular-nums">₹{Math.round(o.directStake)}</div>
+                            <span
+                              className="mx-auto flex h-7 w-7 items-center justify-center rounded-full text-xs font-extrabold text-white shadow"
+                              style={{ background: getDigitChipColor(o.outcome) }}
+                            >
+                              {o.outcome}
+                            </span>
+                            <div className="mt-1 text-[11px] text-amber-300 tabular-nums">₹{Math.round(o.directStake)}</div>
                             <div className="text-[10px] text-slate-400 tabular-nums">Pay ₹{Math.round(o.totalPayoutLiability)}</div>
                           </button>
                         );
@@ -372,8 +402,13 @@ export function GamePoolTab({ gameType, rounds, allEntries, notify }: Props) {
                                   : "border-slate-800 bg-obsidian-deep"
                             }`}
                           >
-                            <div className="text-sm font-extrabold text-white">{o.outcome}</div>
-                            <div className="text-[11px] text-amber-300 tabular-nums">₹{Math.round(o.directStake)}</div>
+                            <span
+                              className="mx-auto flex h-7 w-7 items-center justify-center rounded-full text-xs font-extrabold text-white shadow"
+                              style={{ background: getDigitChipColor(o.outcome) }}
+                            >
+                              {o.outcome}
+                            </span>
+                            <div className="mt-1 text-[11px] text-amber-300 tabular-nums">₹{Math.round(o.directStake)}</div>
                             <div className="text-[10px] text-slate-400 tabular-nums">Pay ₹{Math.round(o.totalPayoutLiability)}</div>
                           </button>
                         );
@@ -489,24 +524,73 @@ export function GamePoolTab({ gameType, rounds, allEntries, notify }: Props) {
         )}
       </div>
 
-      {settledRounds.length > 0 && (
-        <div className="space-y-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Recent Settled Results</h3>
-          <div className="grid gap-2 sm:grid-cols-3">
-            {settledRounds.map((r) => (
-              <div key={r.id} className="rounded-xl border border-slate-800 bg-slatecard px-3 py-2 flex items-center justify-between text-xs">
-                <div>
-                  <div className="font-semibold text-white">{r.periodCode}</div>
-                  <div className="text-slate-400">{r.settlementMode || "AUTO"}</div>
-                </div>
-                <span className="rounded-lg bg-emerald-500/20 px-2.5 py-1 font-extrabold text-emerald-300">
-                  #{r.winningOutcome}
-                </span>
-              </div>
-            ))}
+      <div className="rounded-2xl border border-slate-800 bg-slatecard p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
+            <History className="h-4 w-4 text-amber-400" />
+            <span>Settled Game History ({settledRounds.length})</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              value={historyDate}
+              onChange={(e) => setHistoryDate(e.target.value)}
+              className="rounded-xl border border-slate-700 bg-obsidian-deep px-2.5 py-1.5 text-xs text-white"
+            />
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
+              <input
+                value={historyQuery}
+                onChange={(e) => setHistoryQuery(e.target.value)}
+                placeholder="Period / UID / Pick..."
+                className="rounded-xl border border-slate-700 bg-obsidian-deep pl-8 pr-3 py-1.5 text-xs text-white"
+              />
+            </div>
           </div>
         </div>
-      )}
+
+        {settledRounds.length === 0 ? (
+          <div className="text-xs text-slate-400 py-3 text-center">No settled rounds matching filter.</div>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {settledRounds.slice(0, 30).map((r) => {
+              const rEntries = allEntries.filter((e) => e.roundId === r.id);
+              const totalStake = rEntries.reduce((s, e) => s + (e.stake || 0), 0);
+              const totalPayout = rEntries.reduce((s, e) => s + (e.payout || 0), 0);
+              const isDigit = /^[0-9]$/.test((r.winningOutcome || "").trim());
+              return (
+                <div
+                  key={r.id}
+                  className="rounded-xl border border-slate-800 bg-obsidian-deep px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white truncate">{r.periodCode}</div>
+                    <div className="text-[11px] text-slate-400">
+                      {r.settlementMode || "AUTO"} &bull; {formatTs(r.createdAt)}
+                    </div>
+                    <div className="text-[10px] text-slate-400 tabular-nums">
+                      {rEntries.length} bets &bull; Pool {formatInr(totalStake)} &rarr;{" "}
+                      <span className="text-emerald-300 font-semibold">Paid {formatInr(totalPayout)}</span>
+                    </div>
+                  </div>
+                  {isDigit ? (
+                    <span
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full font-extrabold text-white shadow"
+                      style={{ background: getDigitChipColor(r.winningOutcome) }}
+                    >
+                      {r.winningOutcome}
+                    </span>
+                  ) : (
+                    <span className="shrink-0 rounded-lg bg-emerald-500/20 px-2.5 py-1 font-extrabold text-emerald-300">
+                      #{r.winningOutcome}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
