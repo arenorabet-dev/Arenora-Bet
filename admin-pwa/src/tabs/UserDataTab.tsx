@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { Gift, KeyRound, ShieldBan, Trash2, Wallet } from "lucide-react";
+import { Gift, ImageOff, KeyRound, ShieldBan, Trash2, Wallet } from "lucide-react";
 import { UserProfile, formatInr, formatTs } from "../types";
 import {
   adminBlockUser,
   adminChangeUserPassword,
   adminDeleteUser,
   adminGrantBonus,
+  adminResetUserAvatar,
   adminSetUserBalances
 } from "../services/adminFirestore";
 
@@ -32,11 +33,13 @@ export function UserDataTab({ users, notify }: Props) {
   const [newPass, setNewPass] = useState("");
 
   const [deleteTarget, setDeleteTarget] = useState<UserProfile | null>(null);
+  const [inspectAvatar, setInspectAvatar] = useState<UserProfile | null>(null);
 
   const filtered = users.filter(
     (u) =>
       !search.trim() ||
       u.name.toLowerCase().includes(search.toLowerCase()) ||
+      (u.publicId || "").toLowerCase().includes(search.toLowerCase()) ||
       u.email.toLowerCase().includes(search.toLowerCase()) ||
       u.phone.toLowerCase().includes(search.toLowerCase()) ||
       u.referralCode.toLowerCase().includes(search.toLowerCase())
@@ -51,7 +54,7 @@ export function UserDataTab({ users, notify }: Props) {
       <input
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search players by name, email, phone, or referral code..."
+        placeholder="Search players by name, ARN ID, email, phone, or referral code..."
         className="w-full rounded-xl border border-slate-700 bg-slatecard px-3.5 py-2.5 text-sm text-white outline-none focus:border-amber-500"
       />
 
@@ -59,19 +62,41 @@ export function UserDataTab({ users, notify }: Props) {
         {filtered.map((u) => {
           const uid = u.userId || u.id;
           const isBanned = u.accountStatus === "BANNED";
+          const initial = (u.name || "P").trim().charAt(0).toUpperCase();
           return (
             <div key={uid} className="rounded-2xl border border-slate-800 bg-slatecard p-4 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="font-bold text-white text-base">{u.name}</div>
-                  <div className="text-xs text-slate-300">
-                    {u.email} &bull; {u.phone || "No phone"}
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
-                    Ref Code: <span className="text-sky-300 font-semibold">{u.referralCode}</span>
-                    {u.savedUpiId ? ` • UPI: ${u.savedUpiId}` : ""}
-                    {u.savedBankAccount ? ` • Bank: ${u.savedBankAccount} (${u.savedBankIfsc || ""})` : ""}
-                    {" • "}Joined {formatTs(u.createdAt)}
+                <div className="flex items-start gap-3">
+                  <button
+                    type="button"
+                    onClick={() => u.avatarUrl && setInspectAvatar(u)}
+                    title={u.avatarUrl ? "Inspect profile photo" : "No custom avatar"}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-700 bg-obsidian-deep text-sm font-black text-amber-300"
+                  >
+                    {u.avatarUrl ? (
+                      <img src={u.avatarUrl} alt={u.name} className="h-full w-full object-cover" />
+                    ) : (
+                      <span>{initial}</span>
+                    )}
+                  </button>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-white text-base">{u.name}</span>
+                      {u.publicId && (
+                        <span className="rounded-md bg-indigo-500/20 border border-indigo-400/30 px-2 py-0.5 text-[10px] font-bold text-indigo-200">
+                          {u.publicId}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-300">
+                      {u.email} &bull; {u.phone || "No phone"}
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      Ref Code: <span className="text-sky-300 font-semibold">{u.referralCode}</span>
+                      {u.savedUpiId ? ` • UPI: ${u.savedUpiId}` : ""}
+                      {u.savedBankAccount ? ` • Bank: ${u.savedBankAccount} (${u.savedBankIfsc || ""})` : ""}
+                      {" • "}Joined {formatTs(u.createdAt)}
+                    </div>
                   </div>
                 </div>
                 <span
@@ -151,6 +176,25 @@ export function UserDataTab({ users, notify }: Props) {
                 >
                   <ShieldBan className="h-3.5 w-3.5" /> {isBanned ? "Unblock" : "Block"}
                 </button>
+                {u.avatarUrl && (
+                  <button
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await adminResetUserAvatar(uid);
+                        notify("Player avatar reset.");
+                      } catch (err) {
+                        notify((err as Error).message, true);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200"
+                  >
+                    <ImageOff className="h-3.5 w-3.5 text-amber-300" /> Reset Avatar
+                  </button>
+                )}
                 <button
                   disabled={busy}
                   onClick={() => setDeleteTarget(u)}
@@ -316,6 +360,54 @@ export function UserDataTab({ users, notify }: Props) {
                 className="rounded-xl bg-red-500 px-4 py-2 text-sm font-bold text-white"
               >
                 Confirm Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Inspect Avatar Modal */}
+      {inspectAvatar && inspectAvatar.avatarUrl && (
+        <div
+          onClick={() => setInspectAvatar(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-slate-700 bg-slatecard p-5 space-y-3 text-center"
+          >
+            <h3 className="text-base font-bold text-white">
+              {inspectAvatar.name} {inspectAvatar.publicId ? `(${inspectAvatar.publicId})` : ""}
+            </h3>
+            <img
+              src={inspectAvatar.avatarUrl}
+              alt={inspectAvatar.name}
+              className="mx-auto h-64 w-64 rounded-2xl object-cover border border-slate-700 bg-obsidian-deep"
+            />
+            <div className="flex justify-center gap-2 pt-1">
+              <button
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await adminResetUserAvatar(inspectAvatar.userId || inspectAvatar.id);
+                    setInspectAvatar(null);
+                    notify("Player avatar reset.");
+                  } catch (err) {
+                    notify((err as Error).message, true);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="rounded-xl bg-red-500/20 border border-red-500/40 px-4 py-2 text-xs font-bold text-red-200"
+              >
+                Reset Avatar
+              </button>
+              <button
+                onClick={() => setInspectAvatar(null)}
+                className="rounded-xl bg-slate-800 px-4 py-2 text-xs font-bold text-white"
+              >
+                Close
               </button>
             </div>
           </div>

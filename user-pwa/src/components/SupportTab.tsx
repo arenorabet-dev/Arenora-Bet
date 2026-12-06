@@ -10,7 +10,7 @@ interface Props {
 }
 
 export function SupportTab({ profile, tickets, notify }: Props) {
-  const [category, setCategory] = useState("DEPOSIT");
+  const [category, setCategory] = useState("TOURNAMENTS");
   const [referenceId, setReferenceId] = useState("");
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
@@ -39,20 +39,22 @@ export function SupportTab({ profile, tickets, notify }: Props) {
   }
 
   return (
-    <div className="space-y-5">
-      <form onSubmit={handleSubmit} className="rounded-2xl border border-slate-800 bg-slatecard p-4 space-y-3">
-        <div className="flex items-center gap-2 font-bold text-white">
-          <LifeBuoy className="h-5 w-5 text-sky-400" />
+    <div className="space-y-4">
+      <form onSubmit={handleSubmit} className="gaming-card p-4 space-y-3">
+        <div className="flex items-center gap-2 font-display text-sm font-bold text-white">
+          <LifeBuoy className="h-5 w-5 text-[#7C83FF]" />
           <span>24/7 Player Support</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
-          {["DEPOSIT", "WITHDRAWAL", "GAMES", "PROMO", "OTHER"].map((c) => (
+          {["TOURNAMENTS", "MINI GAMES", "DEPOSIT / WITHDRAW", "ACCOUNT", "OTHER"].map((c) => (
             <button
               key={c}
               type="button"
               onClick={() => setCategory(c)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
-                category === c ? "bg-amber-500 text-slate-950" : "bg-obsidian-deep text-slate-300 border border-slate-800"
+              className={`rounded-xl px-3 py-1.5 text-[11px] font-bold transition ${
+                category === c
+                  ? "bg-[#7C83FF] text-white"
+                  : "bg-[#15123A] text-[#8F8CB8] border border-white/[0.06]"
               }`}
             >
               {c}
@@ -62,53 +64,55 @@ export function SupportTab({ profile, tickets, notify }: Props) {
         <input
           value={referenceId}
           onChange={(e) => setReferenceId(e.target.value)}
-          placeholder="UTR / Round / Match ID (optional)"
-          className="w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3.5 py-2.5 text-sm text-white"
+          placeholder="Match / Round / Promo ID (optional)"
+          className="w-full rounded-xl border border-white/10 bg-[#15123A] px-3.5 py-2.5 text-sm text-white outline-none focus:border-[#7C83FF]"
         />
         <input
           required
           value={subject}
           onChange={(e) => setSubject(e.target.value)}
           placeholder="Subject"
-          className="w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3.5 py-2.5 text-sm text-white"
+          className="w-full rounded-xl border border-white/10 bg-[#15123A] px-3.5 py-2.5 text-sm text-white outline-none focus:border-[#7C83FF]"
         />
         <textarea
           required
           rows={3}
           value={message}
           onChange={(e) => setMessage(e.target.value)}
-          placeholder="Describe your issue..."
-          className="w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3.5 py-2.5 text-sm text-white"
+          placeholder="Describe your question..."
+          className="w-full rounded-xl border border-white/10 bg-[#15123A] px-3.5 py-2.5 text-sm text-white outline-none focus:border-[#7C83FF]"
         />
         <button
           disabled={busy}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 py-2.5 text-sm font-extrabold text-slate-950 disabled:opacity-40"
+          className="touch-target flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#7C83FF] to-[#A855F7] py-3 font-display text-xs font-extrabold text-white disabled:opacity-40 gaming-glow-btn"
         >
           <Send className="h-4 w-4" /> Submit Ticket
         </button>
       </form>
 
       <div className="space-y-2.5">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">My Tickets ({tickets.length})</h3>
+        <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#8F8CB8]">
+          My Tickets ({tickets.length})
+        </h3>
         {tickets.length === 0 ? (
-          <div className="rounded-2xl border border-slate-800 bg-slatecard p-4 text-xs text-slate-400">
+          <div className="gaming-card p-5 text-xs text-[#8F8CB8]">
             No support tickets submitted yet.
           </div>
         ) : (
           tickets.map((t) => (
-            <div key={t.id} className="rounded-2xl border border-slate-800 bg-slatecard p-4 space-y-1.5">
+            <div key={t.id} className="gaming-card p-4 space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-white text-sm">{t.subject}</span>
-                <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
+                <span className="rounded-full bg-[#7C83FF]/20 px-2.5 py-0.5 text-[10px] font-bold text-[#7C83FF]">
                   {t.status}
                 </span>
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-[#8F8CB8]">
                 {t.category} &bull; {formatTs(t.createdAt)}
               </div>
-              <p className="text-xs text-slate-300">{t.message}</p>
+              <p className="text-xs text-white/85">{t.message}</p>
               {t.adminReply && (
-                <div className="mt-2 rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-2.5 text-xs text-emerald-200">
+                <div className="mt-2 rounded-xl border border-[#22C55E]/30 bg-[#22C55E]/10 p-2.5 text-xs text-[#22C55E]">
                   <strong>Admin Reply:</strong> {t.adminReply}
                 </div>
               )}

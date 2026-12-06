@@ -36,19 +36,25 @@ export function InstallPrompt() {
 
   if (needRefresh) {
     return (
-      <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-emerald-500/40 bg-emerald-950/60 px-4 py-3 text-sm">
-        <div className="flex items-center gap-2 text-emerald-200">
-          <RefreshCw className="h-4 w-4 text-emerald-400" />
-          <span>App update ready!</span>
+      <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-[#22C55E]/40 bg-[#1B1744] px-4 py-3 text-xs shadow-lg">
+        <div className="flex items-center gap-2 text-white">
+          <RefreshCw className="h-4 w-4 text-[#22C55E]" />
+          <span>New Arenora update ready!</span>
         </div>
         <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={() => updateServiceWorker(true)}
-            className="rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950"
+            className="rounded-xl bg-[#22C55E] px-3 py-1.5 text-xs font-bold text-[#0D0B24]"
           >
             Reload
           </button>
-          <button onClick={() => setNeedRefresh(false)} className="text-slate-400">
+          <button
+            type="button"
+            onClick={() => setNeedRefresh(false)}
+            aria-label="Dismiss update prompt"
+            className="text-[#8F8CB8] hover:text-white"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -60,25 +66,31 @@ export function InstallPrompt() {
 
   if (deferredPrompt) {
     return (
-      <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-slatecard px-4 py-3 text-sm">
+      <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-[#7C83FF]/40 bg-[#1B1744] px-4 py-3 text-xs shadow-lg">
         <div className="flex items-center gap-2.5">
-          <Download className="h-4 w-4 text-amber-400 shrink-0" />
-          <span className="text-slate-200">
+          <Download className="h-4 w-4 text-[#FFC933] shrink-0" />
+          <span className="text-white">
             Install <strong>Arenora Bet</strong> app on your device
           </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <button
+            type="button"
             onClick={async () => {
               await deferredPrompt.prompt();
               await deferredPrompt.userChoice;
               setDeferredPrompt(null);
             }}
-            className="rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950"
+            className="rounded-xl bg-gradient-to-r from-[#7C83FF] to-[#A855F7] px-3 py-1.5 text-xs font-bold text-white"
           >
             Install App
           </button>
-          <button onClick={() => setDismissed(true)} className="text-slate-400">
+          <button
+            type="button"
+            onClick={() => setDismissed(true)}
+            aria-label="Dismiss install banner"
+            className="text-[#8F8CB8] hover:text-white"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -88,35 +100,45 @@ export function InstallPrompt() {
 
   if (isIos) {
     return (
-      <div className="mb-3 rounded-2xl border border-sky-500/40 bg-sky-950/35 px-4 py-3 text-sm">
+      <div className="mb-3 rounded-2xl border border-[#7C83FF]/35 bg-[#1B1744] px-4 py-3 text-xs shadow-lg">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Smartphone className="h-4 w-4 text-sky-300 shrink-0" />
-            <span className="text-slate-200">
+            <Smartphone className="h-4 w-4 text-[#7C83FF] shrink-0" />
+            <span className="text-white">
               iPhone / iPad: Install <strong>Arenora Bet</strong> on Home Screen
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={() => setShowIosGuide((v) => !v)}
-              className="rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-bold text-slate-950"
+              className="rounded-xl bg-[#7C83FF] px-3 py-1.5 text-xs font-bold text-white"
             >
               {showIosGuide ? "Hide" : "Install iOS"}
             </button>
-            <button onClick={() => setDismissed(true)} className="text-slate-400">
+            <button
+              type="button"
+              onClick={() => setDismissed(true)}
+              aria-label="Dismiss iOS install banner"
+              className="text-[#8F8CB8] hover:text-white"
+            >
               <X className="h-4 w-4" />
             </button>
           </div>
         </div>
         {showIosGuide && (
-          <div className="mt-2.5 space-y-1.5 rounded-xl bg-obsidian-deep/90 p-3 text-xs text-slate-300 border border-slate-800">
+          <div className="mt-2.5 space-y-1.5 rounded-xl bg-[#15123A] p-3 text-xs text-[#8F8CB8] border border-white/[0.06]">
             <div className="flex items-center gap-2">
-              <Share className="h-4 w-4 text-sky-400 shrink-0" />
-              <span>1) Tap the <strong>Share</strong> icon in Safari&apos;s bottom bar.</span>
+              <Share className="h-4 w-4 text-[#7C83FF] shrink-0" />
+              <span>
+                1) Tap the <strong className="text-white">Share</strong> icon in Safari&apos;s bottom bar.
+              </span>
             </div>
             <div className="flex items-center gap-2">
-              <PlusSquare className="h-4 w-4 text-amber-400 shrink-0" />
-              <span>2) Scroll &amp; tap <strong>Add to Home Screen</strong>, then launch Arenora Bet!</span>
+              <PlusSquare className="h-4 w-4 text-[#FFC933] shrink-0" />
+              <span>
+                2) Scroll &amp; tap <strong className="text-white">Add to Home Screen</strong>, then launch Arenora Bet!
+              </span>
             </div>
           </div>
         )}

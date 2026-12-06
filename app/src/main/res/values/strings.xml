@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Arenora Bet</string>
+    <string name="notification_channel_name">Tournaments &amp; Room Alerts</string>
+    <string name="notification_channel_desc">Match start reminders, custom room ID reveals, and daily coin rewards.</string>
 </resources>

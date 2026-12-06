@@ -47,9 +47,11 @@ export interface PromoCode {
 export interface UserProfile {
   id: string;
   userId: string;
+  publicId?: string;
   name: string;
   email: string;
   phone: string;
+  avatarUrl?: string;
   role: string;
   accountStatus: string;
   kycStatus?: string;
@@ -59,6 +61,16 @@ export interface UserProfile {
   savedUpiId?: string;
   savedBankAccount?: string;
   savedBankIfsc?: string;
+  ffIgn?: string;
+  ffUid?: string;
+  xp?: number;
+  matchesPlayed?: number;
+  matchesWon?: number;
+  totalKills?: number;
+  coinsWon?: number;
+  weeklyWinnings?: number;
+  weeklyKills?: number;
+  weekKey?: string;
   referralCode: string;
   referredBy?: string;
   referralRewarded: boolean;
@@ -130,6 +142,7 @@ export interface TournamentRegistration {
   ign: string;
   uid: string;
   entryFeePaid: number;
+  position?: number;
   kills: number;
   prizeWon: number;
 }
@@ -257,6 +270,19 @@ export function formatTs(ts?: Timestamp | null): string {
   } catch {
     return "—";
   }
+}
+
+export function getCurrentWeekKey(date = new Date()): string {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+
+export function getUserLevel(xp = 0): number {
+  return Math.floor(Math.max(0, Math.floor(xp)) / 250) + 1;
 }
 
 function normalizeSel(gameType: string, raw: string): string {

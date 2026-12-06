@@ -8,6 +8,8 @@ export default defineConfig({
     VitePWA({
       registerType: "prompt",
       includeAssets: [
+        "logo.webp",
+        "logo.png",
         "icons/apple-touch-icon.png",
         "icons/icon-192.png",
         "icons/icon-512.png",
@@ -16,13 +18,13 @@ export default defineConfig({
       manifest: {
         name: "Arenora Bet Admin Console",
         short_name: "Arenora Admin",
-        description: "Real-Money Free Fire, Big/Small & Gali/Disawar Operations Console with UPI & Crypto Settlement",
+        description: "Arenora Bet Esports & Mini-Games Arena Operations Console",
         start_url: "/",
         scope: "/",
         display: "standalone",
         orientation: "portrait",
-        theme_color: "#090d14",
-        background_color: "#090d14",
+        theme_color: "#0D0B24",
+        background_color: "#0D0B24",
         icons: [
           {
             src: "/icons/icon-192.png",
@@ -45,15 +47,39 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,ico,png,svg,webmanifest}"],
+        cleanupOutdatedCaches: true,
+        globPatterns: ["**/*.{js,css,html,ico,png,webp,svg,webmanifest}"],
         runtimeCaching: [
+          {
+            urlPattern: /\.(?:png|jpg|jpeg|webp|svg|woff2)$/i,
+            handler: "StaleWhileRevalidate",
+            options: {
+              cacheName: "arenora-admin-assets",
+              expiration: {
+                maxEntries: 80,
+                maxAgeSeconds: 60 * 60 * 24 * 30
+              }
+            }
+          },
+          {
+            urlPattern: /^https:\/\/(?:firestore\.googleapis\.com|.*cloudfunctions\.net)\/.*/i,
+            handler: "NetworkFirst",
+            options: {
+              cacheName: "arenora-admin-api",
+              networkTimeoutSeconds: 8,
+              expiration: {
+                maxEntries: 60,
+                maxAgeSeconds: 60 * 60
+              }
+            }
+          },
           {
             urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
             handler: "CacheFirst",
             options: {
               cacheName: "google-fonts-cache",
               expiration: {
-                maxEntries: 10,
+                maxEntries: 15,
                 maxAgeSeconds: 60 * 60 * 24 * 365
               }
             }

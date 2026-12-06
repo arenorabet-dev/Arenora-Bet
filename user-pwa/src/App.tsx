@@ -1,22 +1,50 @@
-import { useEffect, useState } from "react";
-import { User, onAuthStateChanged } from "firebase/auth";
-import { collection, doc, onSnapshot, orderBy, query, where } from "firebase/firestore";
-import { Gamepad2, Home, LifeBuoy, User as UserIcon, Wallet } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { User, onAuthStateChanged, signOut } from "firebase/auth";
+import { collection, doc, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
+import {
+  Crown,
+  Gamepad2,
+  Home,
+  LifeBuoy,
+  LogOut,
+  ShieldCheck,
+  Trophy,
+  User as UserIcon,
+  Wallet
+} from "lucide-react";
 import { auth, db } from "./firebase";
-import { InstallPrompt } from "./components/InstallPrompt";
 import { AuthView } from "./components/AuthView";
+import { GamesTab } from "./components/GamesTab";
+import { HeaderBar } from "./components/HeaderBar";
 import { HomeTab, PlayGameSection } from "./components/HomeTab";
-import { PlayTab } from "./components/PlayTab";
-import { WalletTab } from "./components/WalletTab";
-import { SupportTab } from "./components/SupportTab";
+import { InstallPrompt } from "./components/InstallPrompt";
+import { LegalPage } from "./components/LegalPage";
 import { ProfileTab } from "./components/ProfileTab";
-import { ensureLiveLobbiesAndSettle } from "./services/playerFirestore";
+import { RankTab } from "./components/RankTab";
+import { SupportTab } from "./components/SupportTab";
+import { TournamentDetailModal } from "./components/TournamentDetailModal";
+import { TournamentsTab } from "./components/TournamentsTab";
+import { WalletTab } from "./components/WalletTab";
+import { AdminShell } from "./components/admin/AdminShell";
+import { isAdminEmail } from "./components/admin/adminService";
+import { BottomNav, MainNavTab } from "./components/ui/BottomNav";
+import { CoinBadgeIcon } from "./components/ui/GamingCard";
+import { SplashScreen } from "./components/ui/SplashScreen";
+import {
+  claimDailyReward,
+  ensureLiveLobbiesAndSettle,
+  ensureUserPublicId,
+  toggleFavoriteTournament
+} from "./services/playerFirestore";
 import {
   Announcement,
   AppConfig,
+  ArenaConfig,
+  DEFAULT_GAME_FILTERS,
   DepositRequest,
   GameEntry,
   GameRound,
+  LeaderboardEntry,
   PromoCode,
   ReferralRecord,
   SupportTicket,
@@ -28,30 +56,69 @@ import {
   formatInr
 } from "./types";
 
-type NavTab = "HOME" | "PLAY" | "WALLET" | "SUPPORT" | "PROFILE";
+function syncManifestLink(isAdminRoute: boolean) {
+  const manifestLink = document.getElementById("app-manifest");
+  if (manifestLink) {
+    manifestLink.setAttribute(
+      "href",
+      isAdminRoute ? "/admin-manifest.webmanifest" : "/manifest.webmanifest"
+    );
+  }
+  document.title = isAdminRoute
+    ? "Arenora Admin — Arena Control"
+    : "Arenora Bet — Real INR Esports & Mini-Games";
+}
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [tab, setTab] = useState<NavTab>("HOME");
-  const [playSection, setPlaySection] = useState<PlayGameSection>("FREE_FIRE");
-  const [walletMode, setWalletMode] = useState<"DEPOSIT" | "WITHDRAW" | "PASSBOOK">("DEPOSIT");
+
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
+    typeof window !== "undefined" && window.location.pathname.startsWith("/admin")
+  );
+  const [legalRoute, setLegalRoute] = useState<"PRIVACY" | "TERMS" | null>(() => {
+    if (typeof window === "undefined") return null;
+    if (window.location.pathname.startsWith("/privacy")) return "PRIVACY";
+    if (window.location.pathname.startsWith("/terms")) return "TERMS";
+    return null;
+  });
+  const [pendingDeepTournamentId, setPendingDeepTournamentId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const match = window.location.pathname.match(/^\/tournament\/([^/]+)/);
+    return match ? decodeURIComponent(match[1]) : null;
+  });
+
+  const [tab, setTab] = useState<MainNavTab>("HOME");
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const [tournamentPill, setTournamentPill] = useState<"LIVE" | "UPCOMING" | "POPULAR" | "COMPLETED">("UPCOMING");
+  const [tournamentGameFilter, setTournamentGameFilter] = useState<string | undefined>(undefined);
+  const [selectedGame, setSelectedGame] = useState<PlayGameSection | null>(null);
+  const [rankSection, setRankSection] = useState<"TOP" | "STATS" | "WEEKLY">("TOP");
+  const [detailTournament, setDetailTournament] = useState<Tournament | null>(null);
+
   const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
+  const [arenaConfig, setArenaConfig] = useState<ArenaConfig | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [promoCodes, setPromoCodes] = useState<PromoCode[]>([]);
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [registrations, setRegistrations] = useState<TournamentRegistration[]>([]);
+  const [allRegistrations, setAllRegistrations] = useState<TournamentRegistration[]>([]);
   const [rounds, setRounds] = useState<GameRound[]>([]);
   const [myEntries, setMyEntries] = useState<GameEntry[]>([]);
   const [deposits, setDeposits] = useState<DepositRequest[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
+  const [loadingTransactions, setLoadingTransactions] = useState(true);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
+
+  const backfilledUidRef = useRef<string | null>(null);
 
   function notify(msg: string, isError = false) {
     setToast({ msg, isError });
@@ -60,8 +127,45 @@ export default function App() {
     }, 3600);
   }
 
+  function applyPathname(rawPath: string) {
+    const path = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+    const nextAdmin = path.startsWith("/admin");
+    setIsAdminRoute(nextAdmin);
+    syncManifestLink(nextAdmin);
+    if (path.startsWith("/privacy")) {
+      setLegalRoute("PRIVACY");
+    } else if (path.startsWith("/terms")) {
+      setLegalRoute("TERMS");
+    } else {
+      setLegalRoute(null);
+    }
+    const tMatch = path.match(/^\/tournament\/([^/?#]+)/);
+    if (tMatch) {
+      setTab("TOURNAMENTS");
+      setPendingDeepTournamentId(decodeURIComponent(tMatch[1]));
+    }
+  }
+
+  function navigateToPath(path: "/" | "/admin" | "/privacy" | "/terms") {
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, "", path);
+    }
+    applyPathname(path);
+  }
+
   useEffect(() => {
-    const t = window.setTimeout(() => setShowSplash(false), 1100);
+    syncManifestLink(isAdminRoute);
+    const onPop = () => applyPathname(window.location.pathname);
+    (window as unknown as { __ARENORA_OPEN_PATH__?: (p: string) => void }).__ARENORA_OPEN_PATH__ = (p: string) => {
+      if (window.location.pathname !== p) window.history.pushState({}, "", p);
+      applyPathname(p);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setShowSplash(false), 950);
     return () => window.clearTimeout(t);
   }, []);
 
@@ -75,8 +179,15 @@ export default function App() {
   useEffect(() => {
     if (!user) {
       setProfile(null);
+      setDeposits([]);
+      setWithdrawals([]);
+      setAllRegistrations([]);
+      setLoadingTransactions(false);
+      backfilledUidRef.current = null;
       return;
     }
+
+    setLoadingTransactions(true);
     ensureLiveLobbiesAndSettle().catch(() => {});
     const syncTimer = window.setInterval(() => {
       ensureLiveLobbiesAndSettle().catch(() => {});
@@ -90,6 +201,9 @@ export default function App() {
       onSnapshot(doc(db, "app_config", "payments"), (s) => {
         setAppConfig(s.exists() ? ({ id: s.id, ...s.data() } as AppConfig) : null);
       }),
+      onSnapshot(doc(db, "arena_config", "arena"), (s) => {
+        setArenaConfig(s.exists() ? ({ id: s.id, ...s.data() } as ArenaConfig) : null);
+      }),
       onSnapshot(query(collection(db, "announcements"), orderBy("createdAt", "desc")), (s) =>
         setAnnouncements(s.docs.map((d) => ({ id: d.id, ...d.data() } as Announcement)))
       ),
@@ -101,6 +215,12 @@ export default function App() {
       ),
       onSnapshot(query(collection(db, "tournament_registrations"), where("userId", "==", uid)), (s) =>
         setRegistrations(s.docs.map((d) => ({ id: d.id, ...d.data() } as TournamentRegistration)))
+      ),
+      onSnapshot(
+        query(collection(db, "tournament_registrations"), limit(200)),
+        (s) =>
+          setAllRegistrations(s.docs.map((d) => ({ id: d.id, ...d.data() } as TournamentRegistration))),
+        () => {}
       ),
       onSnapshot(query(collection(db, "game_rounds"), orderBy("createdAt", "desc")), (s) =>
         setRounds(s.docs.map((d) => ({ id: d.id, ...d.data() } as GameRound)))
@@ -126,12 +246,18 @@ export default function App() {
             .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
         )
       ),
-      onSnapshot(query(collection(db, "transactions"), where("userId", "==", uid)), (s) =>
+      onSnapshot(query(collection(db, "transactions"), where("userId", "==", uid)), (s) => {
         setTransactions(
           s.docs
             .map((d) => ({ id: d.id, ...d.data() } as WalletTransaction))
             .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
-        )
+        );
+        setLoadingTransactions(false);
+      }),
+      onSnapshot(
+        query(collection(db, "leaderboard"), orderBy("coinsWon", "desc"), limit(50)),
+        (s) => setLeaderboard(s.docs.map((d) => ({ id: d.id, ...d.data() } as LeaderboardEntry))),
+        () => {}
       ),
       onSnapshot(query(collection(db, "referrals"), where("referrerId", "==", uid)), (s) =>
         setReferrals(s.docs.map((d) => ({ id: d.id, ...d.data() } as ReferralRecord)))
@@ -151,19 +277,76 @@ export default function App() {
     };
   }, [user]);
 
+  // Backfill unique ARN###### ID & phone login index once per signed-in user
+  useEffect(() => {
+    if (!profile) return;
+    if (backfilledUidRef.current === profile.userId) return;
+    backfilledUidRef.current = profile.userId;
+    ensureUserPublicId(profile).catch(() => {});
+  }, [profile]);
+
+  useEffect(() => {
+    if (!pendingDeepTournamentId || tournaments.length === 0) return;
+    const found = tournaments.find((t) => t.id === pendingDeepTournamentId);
+    if (found) {
+      setDetailTournament(found);
+      setPendingDeepTournamentId(null);
+    }
+  }, [pendingDeepTournamentId, tournaments]);
+
+  async function handleClaimDaily() {
+    try {
+      const rewardAmt = arenaConfig?.dailyRewardCoins || 25;
+      const res = await claimDailyReward(rewardAmt);
+      notify(`Daily bonus claimed! +${formatInr(res.coins)} (Streak #${res.streak})`);
+    } catch (err) {
+      notify((err as Error).message, true);
+    }
+  }
+
+  async function handleToggleFavorite(tournamentId: string) {
+    if (!profile) return;
+    try {
+      await toggleFavoriteTournament(tournamentId, profile.favoriteTournaments || []);
+    } catch (err) {
+      notify((err as Error).message, true);
+    }
+  }
+
   if (showSplash || !authReady) {
     return (
-      <div className="min-h-screen bg-obsidian flex flex-col items-center justify-center p-6 text-center space-y-4">
-        <img
-          src="/arenora-logo.png"
-          alt="Arenora Bet"
-          className="h-32 w-32 rounded-3xl border border-amber-500/40 bg-slatecard p-1.5 shadow-2xl"
-        />
-        <div>
-          <h1 className="text-2xl font-black tracking-tight text-white">ARENORA BET</h1>
-          <p className="text-xs font-semibold text-amber-400">Free Fire Custom Rooms &bull; Real INR</p>
-        </div>
-      </div>
+      <SplashScreen
+        subtitle={isAdminRoute ? "Admin Control Panel" : "Free Fire Custom Rooms • Real INR Rewards"}
+      />
+    );
+  }
+
+  if (legalRoute) {
+    return (
+      <LegalPage
+        mode={legalRoute}
+        onBack={() => navigateToPath("/")}
+        onSwitchMode={(m) => navigateToPath(m === "PRIVACY" ? "/privacy" : "/terms")}
+      />
+    );
+  }
+
+  if (isAdminRoute) {
+    return (
+      <>
+        {toast && (
+          <div
+            className={`fixed top-4 left-1/2 z-50 -translate-x-1/2 rounded-2xl border px-4 py-2.5 text-xs font-bold shadow-2xl ${
+              toast.isError
+                ? "border-[#EF4444]/50 bg-[#EF4444]/20 text-white"
+                : "border-[#22C55E]/50 bg-[#1B1744] text-[#22C55E]"
+            }`}
+          >
+            {toast.msg}
+          </div>
+        )}
+        <AdminShell user={user} onExitAdmin={() => navigateToPath("/")} notify={notify} />
+      </>
     );
   }
 
@@ -171,7 +354,7 @@ export default function App() {
     return (
       <>
         {toast && (
-          <div className="fixed top-4 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-amber-500/40 bg-slatecard px-4 py-2.5 text-xs font-bold text-white shadow-xl">
+          <div className="fixed top-4 left-1/2 z-50 -translate-x-1/2 rounded-2xl border border-[#7C83FF]/50 bg-[#1B1744] px-4 py-2.5 text-xs font-bold text-white shadow-2xl">
             {toast.msg}
           </div>
         )}
@@ -181,41 +364,63 @@ export default function App() {
   }
 
   if (!profile) {
-    return (
-      <div className="min-h-screen bg-obsidian flex items-center justify-center text-sm text-slate-300">
-        Loading your Arenora wallet...
-      </div>
-    );
+    return <SplashScreen subtitle="Syncing your Real INR Arena wallet..." />;
   }
 
-  const totalCash = (profile.depositBalance || 0) + (profile.winningBalance || 0);
-  const navItems: { id: NavTab; label: string; icon: React.ReactNode }[] = [
-    { id: "HOME", label: "Home", icon: <Home className="h-5 w-5" /> },
-    { id: "PLAY", label: "Play", icon: <Gamepad2 className="h-5 w-5" /> },
-    { id: "WALLET", label: "Wallet", icon: <Wallet className="h-5 w-5" /> },
-    { id: "SUPPORT", label: "Support", icon: <LifeBuoy className="h-5 w-5" /> },
-    { id: "PROFILE", label: "Profile", icon: <UserIcon className="h-5 w-5" /> }
+  const isAdmin = isAdminEmail(user.email);
+  const totalInr =
+    (profile.depositBalance || 0) + (profile.winningBalance || 0) + (profile.bonusBalance || 0);
+  const gameFilters =
+    arenaConfig?.gameFilters && arenaConfig.gameFilters.length > 0
+      ? arenaConfig.gameFilters
+      : DEFAULT_GAME_FILTERS;
+
+  const desktopNav: { id: MainNavTab; label: string; icon: React.ReactNode }[] = [
+    { id: "HOME", label: "Home", icon: <Home className="h-4 w-4" /> },
+    { id: "TOURNAMENTS", label: "Tournaments", icon: <Trophy className="h-4 w-4" /> },
+    { id: "GAMES", label: "Mini Games", icon: <Gamepad2 className="h-4 w-4" /> },
+    { id: "RANK", label: "Rank", icon: <Crown className="h-4 w-4" /> },
+    { id: "WALLET", label: "INR Wallet", icon: <Wallet className="h-4 w-4" /> },
+    { id: "PROFILE", label: "Profile", icon: <UserIcon className="h-4 w-4" /> },
+    { id: "SUPPORT", label: "Support", icon: <LifeBuoy className="h-4 w-4" /> }
   ];
 
   return (
-    <div className="min-h-screen bg-obsidian text-slate-100 pb-24 lg:pb-6 lg:flex">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-60 lg:flex-col lg:justify-between border-r border-slate-800 bg-slatecard p-4 sticky top-0 h-screen">
+    <div className="min-h-screen arena-bg text-white lg:flex">
+      {/* Desktop Left Sidebar */}
+      <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:justify-between border-r border-white/[0.06] bg-[#15123A]/95 p-4 sticky top-0 h-screen">
         <div className="space-y-6">
-          <div className="flex items-center gap-2.5 pb-3 border-b border-slate-800">
-            <img src="/arenora-logo.png" alt="Arenora" className="h-10 w-10 rounded-xl border border-amber-500/40" />
+          <button
+            type="button"
+            onClick={() => setTab("HOME")}
+            className="flex items-center gap-3 pb-4 border-b border-white/[0.06] w-full text-left"
+          >
+            <img
+              src="/logo.webp"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = "/logo.png";
+              }}
+              alt="Arenora Bet"
+              className="h-10 w-10 rounded-xl border border-[#7C83FF]/40 bg-[#1B1744] p-0.5 object-contain"
+            />
             <div>
-              <div className="font-black text-white text-sm">ARENORA BET</div>
-              <div className="text-[11px] text-amber-400">Real INR Arena</div>
+              <div className="font-display text-sm font-black tracking-wider text-white">
+                ARENORA <span className="text-[#FFC933]">BET</span>
+              </div>
+              <div className="text-[10px] text-[#8F8CB8]">Real Money INR Arena</div>
             </div>
-          </div>
+          </button>
+
           <nav className="space-y-1">
-            {navItems.map((item) => (
+            {desktopNav.map((item) => (
               <button
                 key={item.id}
+                type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold transition ${
-                  tab === item.id ? "bg-amber-500 text-slate-950" : "text-slate-300 hover:bg-slate-elevated"
+                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-bold transition ${
+                  tab === item.id
+                    ? "bg-gradient-to-r from-[#7C83FF] to-[#A855F7] text-white shadow-lg"
+                    : "text-[#8F8CB8] hover:bg-[#241F57] hover:text-white"
                 }`}
               >
                 {item.icon}
@@ -224,44 +429,59 @@ export default function App() {
             ))}
           </nav>
         </div>
-        <div className="rounded-xl border border-slate-800 bg-obsidian-deep p-3 text-xs">
-          <div className="text-slate-400">Cash Balance</div>
-          <div className="font-black text-emerald-300 text-base tabular-nums">{formatInr(totalCash)}</div>
+
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={() => setTab("WALLET")}
+            className="w-full text-left rounded-2xl border border-white/[0.06] bg-[#1B1744] p-3.5 hover:border-[#FFC933]/40 transition"
+          >
+            <div className="text-[10px] uppercase tracking-wider text-[#8F8CB8]">INR Balance</div>
+            <div className="mt-1 flex items-center gap-1.5 font-numbers text-lg font-black text-[#FFC933]">
+              <CoinBadgeIcon className="h-4 w-4" />
+              <span>{formatInr(totalInr)}</span>
+            </div>
+          </button>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => navigateToPath("/admin")}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#FFC933]/40 bg-[#FFC933]/15 py-2.5 text-xs font-bold text-[#FFC933]"
+            >
+              <ShieldCheck className="h-4 w-4" /> Admin Console
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => signOut(auth)}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#EF4444]/30 bg-[#EF4444]/10 py-2 text-xs font-semibold text-[#EF4444]"
+          >
+            <LogOut className="h-3.5 w-3.5" /> Sign Out
+          </button>
         </div>
       </aside>
 
-      {/* Main Column */}
+      {/* Main Content Shell */}
       <div className="flex-1 min-w-0">
-        <header className="sticky top-0 z-30 border-b border-slate-800 bg-obsidian/95 backdrop-blur safe-top">
-          <div className="mx-auto max-w-3xl px-4 py-3 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <img src="/arenora-logo.png" alt="Arenora Bet" className="h-9 w-9 rounded-xl border border-amber-500/40 lg:hidden" />
-              <div>
-                <div className="font-black text-white text-sm tracking-tight">ARENORA BET</div>
-                <div className="text-[11px] text-slate-400">Hi, {profile.name}</div>
-              </div>
-            </div>
-            <button
-              onClick={() => {
-                setWalletMode("DEPOSIT");
-                setTab("WALLET");
-              }}
-              className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-extrabold tabular-nums text-emerald-300"
-            >
-              {formatInr(totalCash)} +
-            </button>
-          </div>
-        </header>
+        <HeaderBar
+          profile={profile}
+          onOpenHome={() => setTab("HOME")}
+          onOpenWallet={() => setTab("WALLET")}
+          onOpenProfile={() => setTab("PROFILE")}
+          onClaimDaily={handleClaimDaily}
+        />
 
-        <main className="mx-auto max-w-3xl px-4 py-4">
+        <main className="mx-auto max-w-2xl lg:max-w-5xl px-4 pt-4 pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-8 space-y-4">
           <InstallPrompt />
 
           {toast && (
             <div
-              className={`mb-4 rounded-2xl border px-4 py-3 text-sm font-semibold ${
+              className={`rounded-2xl border px-4 py-3 text-xs font-bold shadow-lg ${
                 toast.isError
-                  ? "border-red-500/50 bg-red-950/60 text-red-200"
-                  : "border-emerald-500/50 bg-emerald-950/60 text-emerald-200"
+                  ? "border-[#EF4444]/50 bg-[#EF4444]/15 text-white"
+                  : "border-[#22C55E]/50 bg-[#22C55E]/15 text-[#22C55E]"
               }`}
             >
               {toast.msg}
@@ -269,8 +489,8 @@ export default function App() {
           )}
 
           {profile.accountStatus === "BANNED" && (
-            <div className="mb-4 rounded-2xl border border-red-500/50 bg-red-950/60 p-4 text-sm text-red-200">
-              Your account has been restricted by Admin. Contact Support for assistance.
+            <div className="rounded-2xl border border-[#EF4444]/50 bg-[#EF4444]/15 p-4 text-xs font-semibold text-white">
+              Your account is currently restricted by Arena Admins. Please contact Support.
             </div>
           )}
 
@@ -279,39 +499,87 @@ export default function App() {
               profile={profile}
               announcements={announcements}
               tournaments={tournaments}
-              onOpenWallet={(m) => {
-                setWalletMode(m);
-                setTab("WALLET");
+              registrations={registrations}
+              gameFilters={gameFilters}
+              onNavigateTournaments={(filterGame, pill) => {
+                setTournamentGameFilter(filterGame);
+                if (pill) setTournamentPill(pill);
+                setTab("TOURNAMENTS");
               }}
-              onOpenGame={(g) => {
-                setPlaySection(g);
-                setTab("PLAY");
+              onOpenMiniGame={(game) => {
+                setSelectedGame(game || null);
+                setTab("GAMES");
               }}
+              onOpenRank={(sec) => {
+                if (sec) setRankSection(sec);
+                setTab("RANK");
+              }}
+              onOpenWallet={() => setTab("WALLET")}
+              onOpenTournamentDetail={(t) => setDetailTournament(t)}
+              onQuickJoinTournament={(t) => setDetailTournament(t)}
+              onToggleFavorite={handleToggleFavorite}
             />
           )}
 
-          {tab === "PLAY" && (
-            <PlayTab
-              activeGame={playSection}
-              onChangeGame={setPlaySection}
-              appConfig={appConfig}
+          {tab === "TOURNAMENTS" && (
+            <TournamentsTab
               tournaments={tournaments}
               registrations={registrations}
+              profile={profile}
+              gameFilters={gameFilters}
+              initialPill={tournamentPill}
+              initialGameFilter={tournamentGameFilter}
+              onOpenDetail={(t) => setDetailTournament(t)}
+              onQuickJoin={(t) => setDetailTournament(t)}
+              onToggleFavorite={handleToggleFavorite}
+            />
+          )}
+
+          {tab === "GAMES" && (
+            <GamesTab
+              initialGame={selectedGame}
+              onClearInitialGame={() => setSelectedGame(null)}
+              profile={profile}
+              appConfig={appConfig}
+              arenaConfig={arenaConfig}
               rounds={rounds}
               myEntries={myEntries}
+              onOpenWallet={() => setTab("WALLET")}
+              onOpenTournaments={() => setTab("TOURNAMENTS")}
               notify={notify}
+            />
+          )}
+
+          {tab === "RANK" && (
+            <RankTab
+              initialSection={rankSection}
+              profile={profile}
+              leaderboard={leaderboard}
+              tournaments={tournaments}
+              registrations={allRegistrations}
             />
           )}
 
           {tab === "WALLET" && (
             <WalletTab
-              initialMode={walletMode}
               profile={profile}
               appConfig={appConfig}
               promoCodes={promoCodes}
               deposits={deposits}
               withdrawals={withdrawals}
               transactions={transactions}
+              loadingTransactions={loadingTransactions}
+              onOpenRefer={() => setTab("PROFILE")}
+              notify={notify}
+            />
+          )}
+
+          {tab === "PROFILE" && (
+            <ProfileTab
+              profile={profile}
+              referrals={referrals}
+              isAdmin={isAdmin}
+              onOpenAdmin={() => navigateToPath("/admin")}
               notify={notify}
             />
           )}
@@ -320,29 +588,56 @@ export default function App() {
             <SupportTab profile={profile} tickets={tickets} notify={notify} />
           )}
 
-          {tab === "PROFILE" && (
-            <ProfileTab profile={profile} referrals={referrals} notify={notify} />
-          )}
+          <footer className="mt-6 pt-4 pb-2 border-t border-white/[0.06] text-center space-y-1 text-[11px] text-[#8F8CB8]">
+            <div>
+              Real Money INR Arena &bull; 18+ Only &bull; Manual Admin-Verified UPI &amp; Crypto Payouts
+            </div>
+            <div className="flex items-center justify-center gap-3 text-[10px]">
+              <button
+                type="button"
+                onClick={() => navigateToPath("/privacy")}
+                className="text-[#7C83FF] hover:underline"
+              >
+                Privacy Policy
+              </button>
+              <span>&bull;</span>
+              <button
+                type="button"
+                onClick={() => navigateToPath("/terms")}
+                className="text-[#7C83FF] hover:underline"
+              >
+                Terms &amp; Fair Play
+              </button>
+            </div>
+            <div className="text-[10px] opacity-80">Not affiliated with Garena Free Fire.</div>
+          </footer>
         </main>
       </div>
 
-      {/* Mobile / iPhone Bottom Navigation */}
-      <nav className="fixed bottom-0 inset-x-0 z-40 border-t border-slate-800 bg-slatecard/95 backdrop-blur safe-bottom lg:hidden">
-        <div className="mx-auto max-w-md grid grid-cols-5">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setTab(item.id)}
-              className={`flex flex-col items-center justify-center py-2 text-[11px] font-bold ${
-                tab === item.id ? "text-amber-400" : "text-slate-400"
-              }`}
-            >
-              {item.icon}
-              <span className="mt-0.5">{item.label}</span>
-            </button>
-          ))}
-        </div>
-      </nav>
+      <BottomNav
+        activeTab={tab}
+        onSelectTab={(nextTab) => {
+          if (nextTab === "GAMES") setSelectedGame(null);
+          setTab(nextTab);
+        }}
+        menuOpen={menuOpen}
+        onSetMenuOpen={setMenuOpen}
+        isAdmin={isAdmin}
+        onOpenAdmin={() => navigateToPath("/admin")}
+        onSignOut={() => signOut(auth)}
+      />
+
+      <TournamentDetailModal
+        tournament={detailTournament}
+        profile={profile}
+        myRegistrations={registrations}
+        isFavorite={Boolean(
+          detailTournament && (profile.favoriteTournaments || []).includes(detailTournament.id)
+        )}
+        onToggleFavorite={handleToggleFavorite}
+        onClose={() => setDetailTournament(null)}
+        notify={notify}
+      />
     </div>
   );
 }

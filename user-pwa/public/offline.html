@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Offline — Arenora Bet</title>
+    <meta name="theme-color" content="#0D0B24" />
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(180deg, #0D0B24 0%, #15123A 100%);
+        color: #FFFFFF;
+        font-family: system-ui, -apple-system, sans-serif;
+        padding: 24px;
+      }
+      .card {
+        max-width: 360px;
+        width: 100%;
+        background: #1B1744;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 20px;
+        padding: 28px 24px;
+        text-align: center;
+        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+      }
+      img {
+        width: 72px;
+        height: 72px;
+        border-radius: 18px;
+        border: 1px solid rgba(124, 131, 255, 0.4);
+        background: #15123A;
+        padding: 6px;
+        object-fit: contain;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 16px 0 8px;
+        letter-spacing: 0.04em;
+      }
+      p {
+        font-size: 13px;
+        color: #8F8CB8;
+        margin: 0 0 20px;
+        line-height: 1.5;
+      }
+      button {
+        width: 100%;
+        border: 0;
+        border-radius: 14px;
+        padding: 12px 16px;
+        font-weight: 700;
+        font-size: 14px;
+        color: #FFFFFF;
+        background: linear-gradient(135deg, #7C83FF, #A855F7);
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <img src="/logo.png" alt="Arenora Bet" />
+      <h1>You&apos;re Offline</h1>
+      <p>Check your mobile data or Wi-Fi connection and tap Retry to jump back into Arenora Bet.</p>
+      <button onclick="window.location.reload()">Retry Connection</button>
+    </div>
+  </body>
+</html>

@@ -1,753 +1,639 @@
 package com.example
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.ActionMode
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.browser.customtabs.CustomTabColorSchemeParams
+import androidx.browser.customtabs.CustomTabsClient
+import androidx.browser.trusted.TrustedWebActivityIntentBuilder
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.Casino
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.SupportAgent
-import androidx.compose.material.icons.outlined.AccountBalanceWallet
-import androidx.compose.material.icons.outlined.AdminPanelSettings
-import androidx.compose.material.icons.outlined.Casino
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalTextToolbar
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.data.ArenoraFirestoreRepository
-import com.example.data.UserProfile
-import com.example.ui.ArenoraViewModel
-import com.example.ui.GameModeTab
-import com.example.ui.MainTab
-import com.example.ui.ToastBanner
-import com.example.ui.UiState
-import com.example.ui.WalletModeTab
-import com.example.ui.auth.authStateFlow
-import com.example.ui.auth.signOutEmailAuth
-import com.example.ui.components.ArenoraToastOverlay
-import com.example.ui.components.ObsidianCard
-import com.example.ui.components.SafeTextToolbarRegistry
-import com.example.ui.components.formatInr
-import com.example.ui.screens.AdminScreen
-import com.example.ui.screens.AuthScreen
-import com.example.ui.screens.BannedAccountScreen
-import com.example.ui.screens.DashboardScreen
-import com.example.ui.screens.GamesScreen
-import com.example.ui.screens.OnboardingGateScreen
-import com.example.ui.screens.ProfileComplianceScreen
-import com.example.ui.screens.SupportScreen
-import com.example.ui.screens.WalletScreen
-import com.example.ui.theme.AmberContainer
-import com.example.ui.theme.AmberGold
-import com.example.ui.theme.ArenoraBetTheme
-import com.example.ui.theme.CrimsonAlert
-import com.example.ui.theme.EmeraldContainer
-import com.example.ui.theme.EmeraldHighlight
-import com.example.ui.theme.EmeraldWin
-import com.example.ui.theme.GoldHighlight
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.ObsidianDeep
-import com.example.ui.theme.SkyInfo
-import com.example.ui.theme.SlateBorder
-import com.example.ui.theme.SlateCard
-import com.example.ui.theme.SlateSurface
-import com.example.ui.theme.TabularNumberStyle
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.delay
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.WebViewAssetLoader
+import com.google.firebase.messaging.FirebaseMessaging
+import java.io.InputStream
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
-    private val textToolbarRegistry = SafeTextToolbarRegistry()
 
-    override fun onActionModeStarted(mode: ActionMode?) {
-        super.onActionModeStarted(mode)
-        if (mode != null) {
-            textToolbarRegistry.onActionModeStarted(mode)
-        }
-    }
+    private var activeWebView: WebView? = null
+    private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingDeepPathState = mutableStateOf<String?>(null)
 
-    override fun onActionModeFinished(mode: ActionMode?) {
-        super.onActionModeFinished(mode)
-        if (mode != null) {
-            textToolbarRegistry.onActionModeFinished(mode)
-        }
+    private val photoPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        pendingFileCallback?.onReceiveValue(if (uri != null) arrayOf(uri) else emptyArray())
+        pendingFileCallback = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        val deepLinkRef = intent?.data?.getQueryParameter("ref")
-            ?.trim()
-            ?.uppercase()
-            ?.take(24)
-            ?: ""
+
+        val darkNavy = AndroidColor.parseColor("#0D0B24")
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(darkNavy),
+            navigationBarStyle = SystemBarStyle.dark(darkNavy)
+        )
+
+        ArenoraMessagingService.ensureChannel(this)
+        runCatching {
+            FirebaseMessaging.getInstance().subscribeToTopic("arenora_all")
+        }
+
+        val initialPath = extractDeepPath(intent) ?: "/"
+        pendingDeepPathState.value = initialPath
+
+        if (BuildConfig.ENABLE_TWA_MODE && tryLaunchVerifiedTwa(initialPath)) {
+            return
+        }
+
         setContent {
-            ArenoraBetTheme {
-                val rootView = LocalView.current
-                val safeToolbar = remember(rootView) { textToolbarRegistry.createToolbar(rootView) }
-                CompositionLocalProvider(LocalTextToolbar provides safeToolbar) {
-                    AppContent(initialReferralCode = deepLinkRef)
-                }
+            ArenoraPwaShell(
+                initialPath = initialPath,
+                pendingDeepPath = pendingDeepPathState.value,
+                onDeepPathConsumed = { pendingDeepPathState.value = null },
+                onBindWebView = { activeWebView = it },
+                onRequestImagePick = { cb ->
+                    pendingFileCallback?.onReceiveValue(null)
+                    pendingFileCallback = cb
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onSetSecureScreen = { enabled ->
+                    runOnUiThread {
+                        if (enabled) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        }
+                    }
+                },
+                onShareText = { title, text, url ->
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, title)
+                        putExtra(Intent.EXTRA_TEXT, "$text\n$url")
+                    }
+                    startActivity(Intent.createChooser(shareIntent, "Share via"))
+                },
+                onExitApp = { finish() }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val deepPath = extractDeepPath(intent) ?: return
+        pendingDeepPathState.value = deepPath
+        activeWebView?.let { wv ->
+            val escaped = JSONObject.quote(deepPath)
+            wv.post {
+                wv.evaluateJavascript(
+                    "if (window.__ARENORA_OPEN_PATH__) { window.__ARENORA_OPEN_PATH__($escaped); }",
+                    null
+                )
             }
         }
     }
-}
 
-private data class NavDestination(
-    val tab: MainTab,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
-)
-
-@Composable
-fun AppContent(initialReferralCode: String = "") {
-    val currentUser by Firebase.auth.authStateFlow().collectAsStateWithLifecycle(
-        initialValue = Firebase.auth.currentUser
-    )
-    var authBanner by remember { mutableStateOf<ToastBanner?>(null) }
-    var showSplash by remember { mutableStateOf(true) }
-
-    LaunchedEffect(Unit) {
-        delay(1250L)
-        showSplash = false
+    override fun onActionModeStarted(mode: ActionMode?) {
+        runCatching { super.onActionModeStarted(mode) }
     }
 
-    LaunchedEffect(authBanner?.id) {
-        if (authBanner != null) {
-            delay(3800)
-            authBanner = null
+    private fun tryLaunchVerifiedTwa(path: String): Boolean {
+        val packageName = CustomTabsClient.getPackageName(this, null) ?: return false
+        return runCatching {
+            val uri = Uri.parse(BuildConfig.PWA_LIVE_URL.trimEnd('/') + path)
+            val darkNavy = AndroidColor.parseColor("#0D0B24")
+            val colors = CustomTabColorSchemeParams.Builder()
+                .setToolbarColor(darkNavy)
+                .setNavigationBarColor(darkNavy)
+                .build()
+            val intent = TrustedWebActivityIntentBuilder(uri)
+                .setDefaultColorSchemeParams(colors)
+                .build(CustomTabsClient.bindCustomTabsService(this, packageName, object :
+                    androidx.browser.customtabs.CustomTabsServiceConnection() {
+                    override fun onCustomTabsServiceConnected(
+                        name: android.content.ComponentName,
+                        client: CustomTabsClient
+                    ) {
+                        client.warmup(0L)
+                    }
+
+                    override fun onServiceDisconnected(name: android.content.ComponentName) {}
+                }).let {
+                    // Launch directly if TWA intent builder needs a session; fallback cleanly otherwise
+                    return false
+                })
+            intent.launchTrustedWebActivity(this)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun extractDeepPath(intent: Intent?): String? {
+        val extra = intent?.getStringExtra(ArenoraMessagingService.EXTRA_DEEP_PATH)
+        if (!extra.isNullOrBlank()) return extra
+
+        val data = intent?.data ?: return null
+        return when (data.scheme) {
+            "arenora" -> {
+                when (data.host) {
+                    "tournament" -> {
+                        val id = data.pathSegments.firstOrNull()
+                        if (!id.isNullOrBlank()) "/tournament/$id" else "/"
+                    }
+                    "invite" -> {
+                        val ref = data.getQueryParameter("ref")
+                        if (!ref.isNullOrBlank()) "/?ref=$ref" else "/"
+                    }
+                    "admin" -> "/admin"
+                    else -> "/"
+                }
+            }
+            "https", "http" -> {
+                val p = data.path ?: "/"
+                val q = data.query
+                if (!q.isNullOrBlank()) "$p?$q" else p
+            }
+            else -> null
+        }
+    }
+
+    override fun onDestroy() {
+        activeWebView?.destroy()
+        activeWebView = null
+        super.onDestroy()
+    }
+}
+
+private class ArenoraNativeBridge(
+    private val onShare: (String, String, String) -> Unit,
+    private val onSecure: (Boolean) -> Unit
+) {
+    @JavascriptInterface
+    fun shareText(title: String, text: String, url: String) {
+        onShare(title, text, url)
+    }
+
+    @JavascriptInterface
+    fun setSecureScreen(enabled: Boolean) {
+        onSecure(enabled)
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun ArenoraPwaShell(
+    initialPath: String,
+    pendingDeepPath: String?,
+    onDeepPathConsumed: () -> Unit,
+    onBindWebView: (WebView) -> Unit,
+    onRequestImagePick: (ValueCallback<Array<Uri>>) -> Unit,
+    onSetSecureScreen: (Boolean) -> Unit,
+    onShareText: (String, String, String) -> Unit,
+    onExitApp: () -> Unit
+) {
+    val context = LocalContext.current
+    var showSplash by remember { mutableStateOf(true) }
+    var isOffline by remember { mutableStateOf(false) }
+    var showExitConfirm by remember { mutableStateOf(false) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Granted or denied gracefully */ }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    val localOrigin = "https://appassets.androidplatform.net"
+    val startUrl = remember(initialPath) {
+        val cleanPath = if (initialPath.startsWith("/")) initialPath else "/$initialPath"
+        localOrigin + cleanPath
+    }
+
+    val assetLoader = remember(context) {
+        WebViewAssetLoader.Builder()
+            .setDomain("appassets.androidplatform.net")
+            .addPathHandler("/") { path ->
+                val clean = path.trimStart('/').ifBlank { "index.html" }
+                val candidates = listOf("www/$clean", "www/index.html")
+                var stream: InputStream? = null
+                var resolvedName = clean
+                for (candidate in candidates) {
+                    val opened = runCatching { context.assets.open(candidate) }.getOrNull()
+                    if (opened != null) {
+                        stream = opened
+                        resolvedName = candidate
+                        break
+                    }
+                }
+                if (stream == null) return@addPathHandler null
+                val mime = when {
+                    resolvedName.endsWith(".html") -> "text/html"
+                    resolvedName.endsWith(".js") -> "application/javascript"
+                    resolvedName.endsWith(".css") -> "text/css"
+                    resolvedName.endsWith(".json") || resolvedName.endsWith(".webmanifest") -> "application/json"
+                    resolvedName.endsWith(".webp") -> "image/webp"
+                    resolvedName.endsWith(".png") -> "image/png"
+                    resolvedName.endsWith(".svg") -> "image/svg+xml"
+                    else -> "application/octet-stream"
+                }
+                WebResourceResponse(mime, "UTF-8", stream)
+            }
+            .build()
+    }
+
+    LaunchedEffect(pendingDeepPath, webViewRef) {
+        val path = pendingDeepPath ?: return@LaunchedEffect
+        val wv = webViewRef ?: return@LaunchedEffect
+        val escaped = JSONObject.quote(path)
+        wv.evaluateJavascript(
+            "if (window.__ARENORA_OPEN_PATH__) { window.__ARENORA_OPEN_PATH__($escaped); }",
+            null
+        )
+        onDeepPathConsumed()
+    }
+
+    BackHandler {
+        val wv = webViewRef
+        if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+        } else {
+            showExitConfirm = true
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBg)
+            .background(Color(0xFF0D0B24))
+            .systemBarsPadding()
     ) {
-        val user = currentUser
-        if (user == null) {
-            Scaffold(
-                containerColor = ObsidianBg,
-                contentWindowInsets = WindowInsets.navigationBars
-            ) { innerPadding ->
-                AuthScreen(
-                    initialReferralCode = initialReferralCode,
-                    onAuthSuccess = { msg ->
-                        authBanner = if (msg.isNotBlank()) ToastBanner(message = msg, isError = false) else null
-                    },
-                    onAuthError = { msg -> authBanner = ToastBanner(message = msg, isError = true) },
-                    modifier = Modifier
-                        .padding(innerPadding)
-                        .statusBarsPadding()
-                )
-            }
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                val swipe = SwipeRefreshLayout(ctx).apply {
+                    setColorSchemeColors(
+                        AndroidColor.parseColor("#7C83FF"),
+                        AndroidColor.parseColor("#A855F7"),
+                        AndroidColor.parseColor("#FFC933")
+                    )
+                    setProgressBackgroundColorSchemeColor(AndroidColor.parseColor("#1B1744"))
+                }
 
-            ArenoraToastOverlay(
-                toast = authBanner,
-                onDismiss = { authBanner = null },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 6.dp)
-            )
-        } else {
-            key(user.uid) {
-                AuthenticatedArenoraHost(
-                    firebaseUser = user,
-                    initialReferralCode = initialReferralCode,
-                    onSignOut = { signOutEmailAuth() }
-                )
+                val wv = WebView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    setBackgroundColor(AndroidColor.parseColor("#0D0B24"))
+                    overScrollMode = WebView.OVER_SCROLL_NEVER
+
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        allowFileAccess = false
+                        allowContentAccess = true
+                        loadsImagesAutomatically = true
+                        mediaPlaybackRequiresUserGesture = false
+                        cacheMode = WebSettings.LOAD_DEFAULT
+                    }
+
+                    addJavascriptInterface(
+                        ArenoraNativeBridge(onShare = onShareText, onSecure = onSetSecureScreen),
+                        "ArenoraNative"
+                    )
+
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onShowFileChooser(
+                            webView: WebView?,
+                            filePathCallback: ValueCallback<Array<Uri>>?,
+                            fileChooserParams: FileChooserParams?
+                        ): Boolean {
+                            if (filePathCallback == null) return false
+                            onRequestImagePick(filePathCallback)
+                            return true
+                        }
+                    }
+
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): WebResourceResponse? {
+                            val url = request?.url ?: return null
+                            if (url.host == "appassets.androidplatform.net") {
+                                return assetLoader.shouldInterceptRequest(url)
+                            }
+                            return super.shouldInterceptRequest(view, request)
+                        }
+
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): Boolean {
+                            val uri = request?.url ?: return false
+                            if (uri.host == "appassets.androidplatform.net" ||
+                                uri.host == "arenora.netlify.app"
+                            ) {
+                                return false
+                            }
+                            // Open external WhatsApp/Telegram/browser links safely
+                            runCatching {
+                                ctx.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                            }
+                            return true
+                        }
+
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                            super.onPageStarted(view, url, favicon)
+                            isOffline = !hasNetwork(ctx) && url?.startsWith("https://arenora.netlify.app") == true
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            swipe.isRefreshing = false
+                            showSplash = false
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?
+                        ) {
+                            super.onReceivedError(view, request, error)
+                            if (request?.isForMainFrame == true && !hasNetwork(ctx)) {
+                                swipe.isRefreshing = false
+                                isOffline = true
+                                showSplash = false
+                            }
+                        }
+                    }
+
+                    loadUrl(startUrl)
+                }
+
+                swipe.setOnChildScrollUpCallback { _, _ -> wv.scrollY > 0 }
+                swipe.setOnRefreshListener { wv.reload() }
+                swipe.addView(wv)
+
+                webViewRef = wv
+                onBindWebView(wv)
+                swipe
             }
+        )
+
+        if (isOffline) {
+            GamingOfflineOverlay(
+                onRetry = {
+                    if (hasNetwork(context)) {
+                        isOffline = false
+                        webViewRef?.reload()
+                    }
+                },
+                onUseOfflineArena = {
+                    isOffline = false
+                    webViewRef?.loadUrl(localOrigin)
+                }
+            )
         }
 
         AnimatedVisibility(
             visible = showSplash,
-            enter = fadeIn(),
-            exit = fadeOut(animationSpec = tween(360))
+            exit = fadeOut()
         ) {
-            ArenoraSplashScreen()
+            ArenoraSplashOverlay()
+        }
+
+        if (showExitConfirm) {
+            AlertDialog(
+                onDismissRequest = { showExitConfirm = false },
+                containerColor = Color(0xFF1B1744),
+                titleContentColor = Color.White,
+                textContentColor = Color(0xFF8F8CB8),
+                title = { Text("Exit Arenora Bet?", fontWeight = FontWeight.Bold) },
+                text = { Text("Are you sure you want to close Arenora Bet?") },
+                confirmButton = {
+                    Button(
+                        onClick = onExitApp,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C83FF))
+                    ) {
+                        Text("Exit", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showExitConfirm = false }) {
+                        Text("Stay", color = Color(0xFFFFC933), fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
         }
     }
 }
 
 @Composable
-private fun ArenoraSplashScreen() {
-    val infinite = rememberInfiniteTransition(label = "splash")
-    val pulse by infinite.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.04f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(850, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "crest_pulse"
-    )
-    val glowAlpha by infinite.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.55f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(850, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glow_alpha"
-    )
-
+private fun ArenoraSplashOverlay() {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(ObsidianDeep, ObsidianBg, Color(0xFF0C121D))
+                    colors = listOf(Color(0xFF0D0B24), Color(0xFF15123A))
                 )
             ),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val step = 52.dp.toPx()
-            var x = 0f
-            while (x < size.width) {
-                drawLine(
-                    color = SlateBorder.copy(alpha = 0.16f),
-                    start = Offset(x, 0f),
-                    end = Offset(x, size.height),
-                    strokeWidth = 1f
-                )
-                x += step
-            }
-            var y = 0f
-            while (y < size.height) {
-                drawLine(
-                    color = SlateBorder.copy(alpha = 0.14f),
-                    start = Offset(0f, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = 1f
-                )
-                y += step
-            }
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(AmberGold.copy(alpha = glowAlpha * 0.42f), Color.Transparent),
-                    center = center,
-                    radius = size.minDimension * 0.48f
-                ),
-                radius = size.minDimension * 0.48f,
-                center = center
-            )
-        }
-
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(horizontal = 32.dp)
+            modifier = Modifier.padding(24.dp)
         ) {
-            Surface(
-                shape = CircleShape,
-                color = SlateCard,
-                border = BorderStroke(2.dp, AmberGold.copy(alpha = 0.7f)),
-                shadowElevation = 18.dp,
+            Box(
                 modifier = Modifier
-                    .size(128.dp)
-                    .scale(pulse)
+                    .size(120.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Color(0xFF1B1744))
+                    .border(1.5.dp, Color(0xFF7C83FF), RoundedCornerShape(28.dp))
+                    .padding(10.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.arenora_icon),
-                    contentDescription = "Arenora Bet Emblem",
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                        .padding(4.dp)
-                )
-            }
-            Spacer(Modifier.height(22.dp))
-            Text(
-                text = "ARENORA BET",
-                style = MaterialTheme.typography.headlineLarge.copy(
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 2.4.sp
-                ),
-                color = GoldHighlight
-            )
-            Spacer(Modifier.height(6.dp))
-            Surface(
-                shape = CircleShape,
-                color = SlateSurface,
-                border = BorderStroke(1.dp, SlateBorder)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .background(EmeraldWin, CircleShape)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "PRO ESPORTS & REAL INR ARENA",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
-                        ),
-                        color = TextPrimary
-                    )
-                }
-            }
-            Spacer(Modifier.height(28.dp))
-            LinearProgressIndicator(
-                color = AmberGold,
-                trackColor = SlateCard,
-                strokeCap = StrokeCap.Round,
-                modifier = Modifier
-                    .width(180.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "Initializing encrypted wallet & live lobbies...",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextMuted
-            )
-        }
-    }
-}
-
-@Composable
-private fun AuthenticatedArenoraHost(
-    firebaseUser: FirebaseUser,
-    initialReferralCode: String = "",
-    onSignOut: () -> Unit
-) {
-    val uid = firebaseUser.uid
-    val email = firebaseUser.email ?: ""
-
-    val viewModel: ArenoraViewModel = viewModel(
-        key = uid,
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) {
-                    "APPLICATION_KEY missing from CreationExtras"
-                }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
-                ArenoraViewModel(
-                    repository = ArenoraFirestoreRepository(db, Firebase.auth),
-                    currentUserId = uid,
-                    currentUserEmail = email
-                )
-            }
-        }
-    )
-
-    val profileState by viewModel.userProfileState.collectAsStateWithLifecycle()
-    val toast by viewModel.toast.collectAsStateWithLifecycle()
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ObsidianBg)
-    ) {
-        when (val state = profileState) {
-            UiState.Loading -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = AmberGold)
-                        Spacer(Modifier.height(12.dp))
-                        Text("Loading Arenora Wallet...", color = TextSecondary)
-                    }
-                }
-            }
-
-            is UiState.Error -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(20.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    ObsidianCard(modifier = Modifier.widthIn(max = 480.dp)) {
-                        Text("Connection Error", style = MaterialTheme.typography.titleLarge, color = CrimsonAlert)
-                        Spacer(Modifier.height(6.dp))
-                        Text(state.message, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                        Spacer(Modifier.height(14.dp))
-                        Button(onClick = onSignOut, modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                            Text("Sign Out")
-                        }
-                    }
-                }
-            }
-
-            is UiState.Success -> {
-                val profile = state.data
-                if (profile == null) {
-                    Scaffold(
-                        containerColor = ObsidianBg,
-                        contentWindowInsets = WindowInsets.navigationBars
-                    ) { innerPadding ->
-                        OnboardingGateScreen(
-                            email = email,
-                            defaultName = firebaseUser.displayName ?: "",
-                            initialReferralCode = initialReferralCode,
-                            viewModel = viewModel,
-                            onSignOut = onSignOut,
-                            modifier = Modifier
-                                .padding(innerPadding)
-                                .statusBarsPadding()
-                        )
-                    }
-                } else if (profile.accountStatus == "BANNED") {
-                    Scaffold(
-                        containerColor = ObsidianBg,
-                        contentWindowInsets = WindowInsets.navigationBars
-                    ) { innerPadding ->
-                        BannedAccountScreen(
-                            email = email,
-                            onSignOut = onSignOut,
-                            modifier = Modifier
-                                .padding(innerPadding)
-                                .statusBarsPadding()
-                        )
-                    }
-                } else {
-                    ArenoraMainShell(user = profile, viewModel = viewModel)
-                }
-            }
-        }
-
-        ArenoraToastOverlay(
-            toast = toast,
-            onDismiss = { viewModel.dismissToast() },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 6.dp)
-        )
-    }
-}
-
-@Composable
-private fun ArenoraMainShell(
-    user: UserProfile,
-    viewModel: ArenoraViewModel
-) {
-    val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
-    val selectedGameMode by viewModel.selectedGameMode.collectAsStateWithLifecycle()
-    val selectedWalletMode by viewModel.selectedWalletMode.collectAsStateWithLifecycle()
-    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
-    val focusManager = LocalFocusManager.current
-    val textToolbar = LocalTextToolbar.current
-
-    LaunchedEffect(currentTab, selectedGameMode, selectedWalletMode) {
-        textToolbar.hide()
-        focusManager.clearFocus(force = true)
-    }
-
-    if (currentTab != MainTab.HOME) {
-        BackHandler {
-            viewModel.selectTab(MainTab.HOME)
-        }
-    }
-
-    val destinations = buildList {
-        add(NavDestination(MainTab.HOME, Icons.Filled.Home, Icons.Outlined.Home))
-        add(NavDestination(MainTab.PLAY, Icons.Filled.Casino, Icons.Outlined.Casino))
-        add(NavDestination(MainTab.WALLET, Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet))
-        add(NavDestination(MainTab.SUPPORT, Icons.Filled.SupportAgent, Icons.Outlined.SupportAgent))
-        add(NavDestination(MainTab.PROFILE, Icons.Filled.Person, Icons.Outlined.Person))
-        if (isAdmin) {
-            add(NavDestination(MainTab.ADMIN, Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings))
-        }
-    }
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 640.dp
-
-        if (useRail) {
-            Scaffold(
-                containerColor = ObsidianBg,
-                topBar = { ArenoraTopHeader(user = user, isAdmin = isAdmin, viewModel = viewModel) },
-                contentWindowInsets = WindowInsets.navigationBars
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    NavigationRail(
-                        containerColor = SlateSurface,
-                        contentColor = TextPrimary,
-                        modifier = Modifier.fillMaxHeight()
-                    ) {
-                        destinations.forEach { dest ->
-                            val selected = currentTab == dest.tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(dest.tab) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.tab.label
-                                    )
-                                },
-                                label = { Text(dest.tab.label, maxLines = 1) },
-                                modifier = Modifier.testTag("nav_${dest.tab.name.lowercase()}"),
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = ObsidianDeep,
-                                    selectedTextColor = GoldHighlight,
-                                    indicatorColor = AmberGold,
-                                    unselectedIconColor = TextSecondary,
-                                    unselectedTextColor = TextSecondary
-                                )
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.TopCenter
-                    ) {
-                        ScreenContent(
-                            currentTab = currentTab,
-                            user = user,
-                            selectedGameMode = selectedGameMode,
-                            selectedWalletMode = selectedWalletMode,
-                            viewModel = viewModel,
-                            modifier = Modifier.widthIn(max = 880.dp)
-                        )
-                    }
-                }
-            }
-        } else {
-            Scaffold(
-                containerColor = ObsidianBg,
-                topBar = { ArenoraTopHeader(user = user, isAdmin = isAdmin, viewModel = viewModel) },
-                bottomBar = {
-                    NavigationBar(
-                        containerColor = SlateSurface,
-                        contentColor = TextPrimary,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
-                        destinations.forEach { dest ->
-                            val selected = currentTab == dest.tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(dest.tab) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.tab.label
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = dest.tab.label,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                modifier = Modifier.testTag("nav_${dest.tab.name.lowercase()}"),
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = ObsidianDeep,
-                                    selectedTextColor = GoldHighlight,
-                                    indicatorColor = AmberGold,
-                                    unselectedIconColor = TextSecondary,
-                                    unselectedTextColor = TextSecondary
-                                )
-                            )
-                        }
-                    }
-                }
-            ) { innerPadding ->
-                ScreenContent(
-                    currentTab = currentTab,
-                    user = user,
-                    selectedGameMode = selectedGameMode,
-                    selectedWalletMode = selectedWalletMode,
-                    viewModel = viewModel,
-                    modifier = Modifier.padding(innerPadding)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ArenoraTopHeader(
-    user: UserProfile,
-    isAdmin: Boolean,
-    viewModel: ArenoraViewModel
-) {
-    Surface(
-        color = SlateSurface,
-        border = BorderStroke(1.dp, SlateBorder.copy(alpha = 0.7f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .statusBarsPadding()
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
                 Image(
                     painter = painterResource(id = R.drawable.arenora_icon),
                     contentDescription = "Arenora Bet",
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
                 )
-                Spacer(Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = "ARENORA BET",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = GoldHighlight
-                    )
-                    Text(
-                        text = if (isAdmin) "ADMIN CONSOLE • VERIFIED" else "PRO ESPORTS & REAL INR",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isAdmin) EmeraldHighlight else TextSecondary
-                    )
-                }
             }
-
-            Surface(
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(
+                text = "ARENORA BET",
+                color = Color.White,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 2.sp
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Esports & Mini-Games Arena • Virtual Coins",
+                color = Color(0xFF8F8CB8),
+                fontSize = 12.sp
+            )
+            Spacer(modifier = Modifier.height(22.dp))
+            LinearProgressIndicator(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable { viewModel.openWalletMode(WalletModeTab.DEPOSIT) }
-                    .testTag("topbar_wallet_chip"),
-                shape = RoundedCornerShape(50),
-                color = EmeraldContainer.copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, EmeraldWin.copy(alpha = 0.6f))
-            ) {
-                Text(
-                    text = formatInr(user.depositBalance + user.winningBalance + user.bonusBalance),
-                    style = TabularNumberStyle.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = EmeraldHighlight,
-                        fontSize = MaterialTheme.typography.labelLarge.fontSize
-                    ),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
+                    .fillMaxWidth(0.48f)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(99.dp)),
+                color = Color(0xFFFFC933),
+                trackColor = Color(0xFF241F57)
+            )
         }
     }
 }
 
 @Composable
-private fun ScreenContent(
-    currentTab: MainTab,
-    user: UserProfile,
-    selectedGameMode: GameModeTab,
-    selectedWalletMode: WalletModeTab,
-    viewModel: ArenoraViewModel,
-    modifier: Modifier = Modifier
+private fun GamingOfflineOverlay(
+    onRetry: () -> Unit,
+    onUseOfflineArena: () -> Unit
 ) {
-    when (currentTab) {
-        MainTab.HOME -> DashboardScreen(user = user, viewModel = viewModel, modifier = modifier)
-        MainTab.PLAY -> GamesScreen(
-            user = user,
-            selectedMode = selectedGameMode,
-            viewModel = viewModel,
-            modifier = modifier
-        )
-        MainTab.WALLET -> WalletScreen(
-            user = user,
-            selectedWalletMode = selectedWalletMode,
-            viewModel = viewModel,
-            modifier = modifier
-        )
-        MainTab.SUPPORT -> SupportScreen(user = user, viewModel = viewModel, modifier = modifier)
-        MainTab.PROFILE -> ProfileComplianceScreen(user = user, viewModel = viewModel, modifier = modifier)
-        MainTab.ADMIN -> AdminScreen(viewModel = viewModel, modifier = modifier)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0D0B24))
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xFF1B1744))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+                .padding(24.dp)
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.arenora_icon),
+                contentDescription = "Arenora Offline",
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(16.dp))
+            )
+            Text(
+                text = "No Internet Connection",
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Reconnect to Wi-Fi or mobile data to sync live tournaments, Room IDs, and virtual coin rewards.",
+                color = Color(0xFF8F8CB8),
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center
+            )
+            Button(
+                onClick = onRetry,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C83FF))
+            ) {
+                Text("Retry Connection", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = onUseOfflineArena,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Open Cached Arena", color = Color(0xFFFFC933), fontWeight = FontWeight.Bold)
+            }
+        }
     }
+}
+
+private fun hasNetwork(context: android.content.Context): Boolean {
+    val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
 }

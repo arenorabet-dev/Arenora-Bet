@@ -31,6 +31,7 @@ export function PaymentsTab({ appConfig, deposits, withdrawals, notify }: Props)
   const [depRemarks, setDepRemarks] = useState<Record<string, string>>({});
   const [wdUtrs, setWdUtrs] = useState<Record<string, string>>({});
   const [wdRemarks, setWdRemarks] = useState<Record<string, string>>({});
+  const [receiptPreview, setReceiptPreview] = useState("");
 
   useEffect(() => {
     if (!appConfig) return;
@@ -129,6 +130,13 @@ export function PaymentsTab({ appConfig, deposits, withdrawals, notify }: Props)
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {qrBase64 && (
+            <img
+              src={qrBase64.startsWith("data:") ? qrBase64 : `data:image/png;base64,${qrBase64}`}
+              alt="UPI QR"
+              className="h-14 w-14 rounded-lg bg-white object-contain p-1"
+            />
+          )}
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-xs font-semibold text-slate-200 hover:border-amber-400">
             <Upload className="h-4 w-4 text-amber-400" />
             <span>{qrBase64 ? "Replace UPI QR Image" : "Upload UPI QR Image"}</span>
@@ -263,13 +271,24 @@ export function PaymentsTab({ appConfig, deposits, withdrawals, notify }: Props)
                     )}
                   </div>
                 </div>
-                {dep.screenshotBase64 && (
-                  <img
-                    src={`data:image/jpeg;base64,${dep.screenshotBase64}`}
-                    alt="Deposit receipt"
-                    className="max-h-52 w-full rounded-xl object-contain bg-obsidian-deep"
-                  />
-                )}
+                {dep.screenshotBase64 && (() => {
+                  const imgSrc = dep.screenshotBase64.startsWith("data:")
+                    ? dep.screenshotBase64
+                    : `data:image/jpeg;base64,${dep.screenshotBase64}`;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setReceiptPreview(imgSrc)}
+                      className="block w-full overflow-hidden rounded-xl border border-slate-700 bg-obsidian-deep"
+                    >
+                      <img
+                        src={imgSrc}
+                        alt="Deposit receipt"
+                        className="max-h-52 w-full object-contain"
+                      />
+                    </button>
+                  );
+                })()}
                 <input
                   value={depRemarks[dep.id] || ""}
                   onChange={(e) => setDepRemarks({ ...depRemarks, [dep.id]: e.target.value })}
@@ -392,6 +411,23 @@ export function PaymentsTab({ appConfig, deposits, withdrawals, notify }: Props)
           })
         )}
       </div>
+
+      {receiptPreview && (
+        <div
+          onClick={() => setReceiptPreview("")}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
+        >
+          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-md space-y-3 rounded-2xl border border-slate-700 bg-slatecard p-4">
+            <img src={receiptPreview} alt="Receipt full view" className="max-h-[75vh] w-full rounded-xl object-contain bg-obsidian-deep" />
+            <button
+              onClick={() => setReceiptPreview("")}
+              className="w-full rounded-xl bg-slate-800 py-2.5 text-sm font-bold text-white"
+            >
+              Close Preview
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -35,7 +35,7 @@ service cloud.firestore {
     function isAdmin() {
       return isSignedIn() &&
         'email' in request.auth.token &&
-        request.auth.token.email == 'arenorabet@gmail.com';
+        request.auth.token.email.lower() == 'arenorabet@gmail.com';
     }
 
     // --- Validation Helpers ---
@@ -138,26 +138,39 @@ service cloud.firestore {
 
     function isValidUser(data) {
       return data.keys().hasAll(['userId', 'name', 'email', 'phone', 'role', 'accountStatus', 'kycStatus', 'depositBalance', 'winningBalance', 'bonusBalance', 'referralCode', 'referralRewarded', 'ageAndStateDeclared', 'tcAccepted', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['userId', 'name', 'email', 'phone', 'role', 'accountStatus', 'kycStatus', 'kycPanNumber', 'kycGovIdNumber', 'kycDocSummary', 'kycImageBase64', 'depositBalance', 'winningBalance', 'bonusBalance', 'savedUpiId', 'savedBankAccount', 'savedBankIfsc', 'referralCode', 'referredBy', 'referralRewarded', 'ageAndStateDeclared', 'tcAccepted', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'publicId', 'name', 'email', 'phone', 'avatarUrl', 'role', 'accountStatus', 'kycStatus', 'kycPanNumber', 'kycGovIdNumber', 'kycDocSummary', 'kycImageBase64', 'depositBalance', 'winningBalance', 'bonusBalance', 'savedUpiId', 'savedBankAccount', 'savedBankIfsc', 'ffIgn', 'ffUid', 'xp', 'matchesPlayed', 'matchesWon', 'totalKills', 'coinsWon', 'weeklyWinnings', 'weeklyKills', 'weekKey', 'favoriteTournaments', 'referralCode', 'referredBy', 'referralRewarded', 'ageAndStateDeclared', 'tcAccepted', 'createdAt', 'updatedAt']) &&
              data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             (!('publicId' in data) || (data.publicId is string && data.publicId.matches('^ARN[0-9]{6}$'))) &&
              data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
              data.email is string && data.email.size() <= 120 &&
              data.phone is string && data.phone.size() <= 24 &&
+             data.get('avatarUrl', '') is string && data.get('avatarUrl', '').size() <= 300000 &&
              data.role in ['USER', 'ADMIN'] &&
              data.accountStatus in ['ACTIVE', 'BANNED'] &&
              data.kycStatus in ['UNVERIFIED', 'PENDING', 'VERIFIED', 'REJECTED'] &&
-             (!('kycPanNumber' in data) || (data.kycPanNumber is string && data.kycPanNumber.size() <= 20)) &&
-             (!('kycGovIdNumber' in data) || (data.kycGovIdNumber is string && data.kycGovIdNumber.size() <= 30)) &&
-             (!('kycDocSummary' in data) || (data.kycDocSummary is string && data.kycDocSummary.size() <= 200)) &&
-             (!('kycImageBase64' in data) || (data.kycImageBase64 is string && data.kycImageBase64.size() <= 300000)) &&
+             data.get('kycPanNumber', '') is string &&
+             data.get('kycGovIdNumber', '') is string &&
+             data.get('kycDocSummary', '') is string &&
+             data.get('kycImageBase64', '') is string && data.get('kycImageBase64', '').size() <= 300000 &&
              data.depositBalance is number && data.depositBalance >= 0 &&
              data.winningBalance is number && data.winningBalance >= 0 &&
              data.bonusBalance is number && data.bonusBalance >= 0 &&
-             (!('savedUpiId' in data) || (data.savedUpiId is string && data.savedUpiId.size() <= 100)) &&
-             (!('savedBankAccount' in data) || (data.savedBankAccount is string && data.savedBankAccount.size() <= 30)) &&
-             (!('savedBankIfsc' in data) || (data.savedBankIfsc is string && data.savedBankIfsc.size() <= 20)) &&
+             data.get('savedUpiId', '') is string &&
+             data.get('savedBankAccount', '') is string &&
+             data.get('savedBankIfsc', '') is string &&
+             data.get('ffIgn', '') is string &&
+             data.get('ffUid', '') is string &&
+             data.get('xp', 0) is number && data.get('xp', 0) >= 0 &&
+             data.get('matchesPlayed', 0) is int && data.get('matchesPlayed', 0) >= 0 &&
+             data.get('matchesWon', 0) is int && data.get('matchesWon', 0) >= 0 &&
+             data.get('totalKills', 0) is int && data.get('totalKills', 0) >= 0 &&
+             data.get('coinsWon', 0) is number && data.get('coinsWon', 0) >= 0 &&
+             data.get('weeklyWinnings', 0) is number && data.get('weeklyWinnings', 0) >= 0 &&
+             data.get('weeklyKills', 0) is int && data.get('weeklyKills', 0) >= 0 &&
+             data.get('weekKey', '') is string &&
+             data.get('favoriteTournaments', []) is list && data.get('favoriteTournaments', []).size() <= 100 &&
              data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 32 &&
-             (!('referredBy' in data) || (data.referredBy is string && data.referredBy.size() <= 32)) &&
+             data.get('referredBy', '') is string &&
              data.referralRewarded is bool &&
              data.ageAndStateDeclared is bool &&
              data.tcAccepted is bool &&
@@ -167,11 +180,14 @@ service cloud.firestore {
 
     function isValidTournament(data) {
       return data.keys().hasAll(['title', 'mode', 'mapName', 'entryFee', 'prizePool', 'perKillReward', 'maxSlots', 'filledSlots', 'startTimeLabel', 'status', 'roomId', 'roomPassword', 'roomReleased', 'resultSummary', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['title', 'mode', 'mapName', 'bannerImageBase64', 'entryFee', 'prizePool', 'perKillReward', 'maxSlots', 'filledSlots', 'startTimeLabel', 'status', 'roomId', 'roomPassword', 'roomReleased', 'resultSummary', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['title', 'gameName', 'mode', 'mapName', 'bannerImageBase64', 'rules', 'prizeTable', 'entryFee', 'prizePool', 'perKillReward', 'maxSlots', 'filledSlots', 'startTimeLabel', 'status', 'roomId', 'roomPassword', 'roomReleased', 'resultSummary', 'createdAt', 'updatedAt']) &&
              data.title is string && data.title.size() >= 3 && data.title.size() <= 100 &&
+             (!('gameName' in data) || (data.gameName is string && data.gameName.size() >= 2 && data.gameName.size() <= 40)) &&
              data.mode in ['SOLO', 'DUO', 'SQUAD'] &&
              data.mapName is string && data.mapName.size() >= 2 && data.mapName.size() <= 40 &&
              (!('bannerImageBase64' in data) || (data.bannerImageBase64 is string && data.bannerImageBase64.size() <= 300000)) &&
+             (!('rules' in data) || (data.rules is string && data.rules.size() <= 2000)) &&
+             (!('prizeTable' in data) || (data.prizeTable is string && data.prizeTable.size() <= 1000)) &&
              data.entryFee is number && data.entryFee >= 0 &&
              data.prizePool is number && data.prizePool >= 0 &&
              data.perKillReward is number && data.perKillReward >= 0 &&
@@ -189,13 +205,14 @@ service cloud.firestore {
 
     function isValidRegistration(data) {
       return data.keys().hasAll(['tournamentId', 'userId', 'userName', 'ign', 'uid', 'entryFeePaid', 'kills', 'prizeWon', 'createdAt']) &&
-             data.keys().hasOnly(['tournamentId', 'userId', 'userName', 'ign', 'uid', 'entryFeePaid', 'kills', 'prizeWon', 'createdAt']) &&
+             data.keys().hasOnly(['tournamentId', 'userId', 'userName', 'ign', 'uid', 'entryFeePaid', 'position', 'kills', 'prizeWon', 'createdAt']) &&
              data.tournamentId is string && data.tournamentId.size() >= 1 && data.tournamentId.size() <= 128 &&
              data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
              data.ign is string && data.ign.size() >= 2 && data.ign.size() <= 40 &&
              data.uid is string && data.uid.size() >= 5 && data.uid.size() <= 20 &&
              data.entryFeePaid is number && data.entryFeePaid >= 0 &&
+             (!('position' in data) || (data.position is int && data.position >= 0 && data.position <= 200)) &&
              data.kills is int && data.kills >= 0 &&
              data.prizeWon is number && data.prizeWon >= 0 &&
              data.createdAt is timestamp && data.createdAt <= request.time;
@@ -246,7 +263,7 @@ service cloud.firestore {
       return data.keys().hasAll(['userId', 'type', 'walletBucket', 'amount', 'tdsAmount', 'netAmount', 'referenceId', 'description', 'status', 'createdAt']) &&
              data.keys().hasOnly(['userId', 'type', 'walletBucket', 'amount', 'tdsAmount', 'netAmount', 'referenceId', 'description', 'status', 'createdAt']) &&
              data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.type in ['DEPOSIT', 'PROMO_BONUS', 'WITHDRAWAL', 'WITHDRAWAL_REFUND', 'TOURNAMENT_ENTRY', 'TOURNAMENT_WIN', 'GAME_ENTRY', 'GAME_WIN', 'REFERRAL_BONUS', 'REFERRAL_REVERSAL', 'ADMIN_ADJUSTMENT', 'ADMIN_BONUS'] &&
+             data.type in ['DEPOSIT', 'PROMO_BONUS', 'DAILY_REWARD', 'TASK_REWARD', 'SPIN_WIN', 'QUIZ_WIN', 'WITHDRAWAL', 'WITHDRAWAL_REFUND', 'TOURNAMENT_ENTRY', 'TOURNAMENT_WIN', 'GAME_ENTRY', 'GAME_WIN', 'REFERRAL_BONUS', 'REFERRAL_REVERSAL', 'ADMIN_ADJUSTMENT', 'ADMIN_BONUS'] &&
              data.walletBucket in ['DEPOSIT', 'WINNING', 'BONUS'] &&
              data.amount is number && data.amount >= 0 &&
              data.tdsAmount is number && data.tdsAmount >= 0 &&
@@ -338,13 +355,34 @@ service cloud.firestore {
     }
 
     match /phone_index/{phone} {
-      allow get: if isSignedIn();
+      allow get: if phone.matches('^[6-9][0-9]{9}$');
       allow list: if false;
       allow create: if isSignedIn() &&
         phone.matches('^[6-9][0-9]{9}$') &&
         incoming().keys().hasAll(['userId', 'createdAt']) &&
-        incoming().keys().hasOnly(['userId', 'createdAt']) &&
+        incoming().keys().hasOnly(['userId', 'email', 'createdAt']) &&
         incoming().userId == request.auth.uid &&
+        (!('email' in incoming()) || (incoming().email is string && incoming().email.size() <= 120)) &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update: if isSignedIn() &&
+        isOwner(existing().userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().keys().hasOnly(['userId', 'email', 'createdAt']) &&
+        (!('email' in existing()) || existing().email == '') &&
+        incoming().email is string && incoming().email.size() <= 120;
+      allow delete: if isAdmin();
+    }
+
+    match /user_ids/{publicId} {
+      allow get: if publicId.matches('^ARN[0-9]{6}$');
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        publicId.matches('^ARN[0-9]{6}$') &&
+        incoming().keys().hasAll(['userId', 'email', 'createdAt']) &&
+        incoming().keys().hasOnly(['userId', 'email', 'createdAt']) &&
+        incoming().userId == request.auth.uid &&
+        incoming().email is string && incoming().email.size() <= 120 &&
         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
       allow update: if false;
       allow delete: if isAdmin();
@@ -411,8 +449,112 @@ service cloud.firestore {
 
     match /promo_codes/{code} {
       allow get, list: if isVerifiedUser() || isAdmin();
-      allow create, update: if isAdmin() && isValidId(code) && isValidPromoCode(incoming());
+      allow create: if isAdmin() && isValidId(code) && isValidPromoCode(incoming());
+      allow update: if isValidId(code) && isValidPromoCode(incoming()) && (
+        isAdmin() || (
+          isSignedIn() &&
+          existing().active == true &&
+          existing().usedCount < existing().maxUses &&
+          incoming().usedCount == existing().usedCount + 1 &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['usedCount']) &&
+          getAfter(/databases/$(database)/documents/promo_claims/$(code + '_' + request.auth.uid)).data.userId == request.auth.uid
+        )
+      );
       allow delete: if isAdmin() && isValidId(code);
+    }
+
+    match /promo_claims/{claimId} {
+      allow get: if isSignedIn() && (claimId.matches('^.*_' + request.auth.uid + '$') || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(claimId) &&
+        incoming().keys().hasAll(['userId', 'code', 'bonusCoins', 'claimedAt']) &&
+        incoming().keys().hasOnly(['userId', 'code', 'bonusCoins', 'claimedAt']) &&
+        incoming().userId == request.auth.uid &&
+        claimId == incoming().code + '_' + request.auth.uid &&
+        exists(/databases/$(database)/documents/promo_codes/$(incoming().code)) &&
+        get(/databases/$(database)/documents/promo_codes/$(incoming().code)).data.active == true &&
+        incoming().bonusCoins is number && incoming().bonusCoins > 0 && incoming().bonusCoins <= 1000 &&
+        incoming().claimedAt == request.time;
+      allow update, delete: if isAdmin();
+    }
+
+    match /arena_config/{configId} {
+      allow get, list: if isSignedIn() || isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(configId);
+    }
+
+    function isValidRewardClaimCreate() {
+      let d = incoming();
+      return d.keys().hasAll(['userId', 'lastClaimType', 'lastCoins', 'lastClaimedAt', 'streak']) &&
+        d.keys().hasOnly(['userId', 'lastClaimType', 'lastCoins', 'lastClaimedAt', 'streak', 'lastDailyAt', 'lastSpinAt', 'lastQuizAt', 'lastPromoCode']) &&
+        d.userId == request.auth.uid &&
+        d.lastClaimedAt == request.time &&
+        d.streak is int && d.streak >= 1 &&
+        d.lastCoins is number && d.lastCoins > 0 && d.lastCoins <= 1000 &&
+        (
+          (d.lastClaimType == 'DAILY' && d.lastCoins <= 250 && d.lastDailyAt == request.time) ||
+          (d.lastClaimType == 'SPIN' && d.lastCoins <= 500 && d.lastSpinAt == request.time) ||
+          (d.lastClaimType == 'QUIZ' && d.lastCoins <= 200 && d.lastQuizAt == request.time) ||
+          (d.lastClaimType == 'PROMO' && d.lastPromoCode is string &&
+           getAfter(/databases/$(database)/documents/promo_claims/$(d.lastPromoCode + '_' + request.auth.uid)).data.userId == request.auth.uid)
+        );
+    }
+
+    function isValidRewardClaimUpdate() {
+      let d = incoming();
+      let e = existing();
+      return d.keys().hasAll(['userId', 'lastClaimType', 'lastCoins', 'lastClaimedAt', 'streak']) &&
+        d.keys().hasOnly(['userId', 'lastClaimType', 'lastCoins', 'lastClaimedAt', 'streak', 'lastDailyAt', 'lastSpinAt', 'lastQuizAt', 'lastPromoCode']) &&
+        d.userId == e.userId &&
+        d.lastClaimedAt == request.time &&
+        d.streak is int && d.streak >= 1 &&
+        d.lastCoins is number && d.lastCoins > 0 && d.lastCoins <= 1000 &&
+        (
+          (d.lastClaimType == 'DAILY' && d.lastCoins <= 250 && d.lastDailyAt == request.time &&
+           (!('lastDailyAt' in e) || request.time >= e.lastDailyAt + duration.value(20, 'h'))) ||
+          (d.lastClaimType == 'SPIN' && d.lastCoins <= 500 && d.lastSpinAt == request.time &&
+           (!('lastSpinAt' in e) || request.time >= e.lastSpinAt + duration.value(6, 'h'))) ||
+          (d.lastClaimType == 'QUIZ' && d.lastCoins <= 200 && d.lastQuizAt == request.time &&
+           (!('lastQuizAt' in e) || request.time >= e.lastQuizAt + duration.value(1, 'h'))) ||
+          (d.lastClaimType == 'PROMO' && d.lastPromoCode is string &&
+           getAfter(/databases/$(database)/documents/promo_claims/$(d.lastPromoCode + '_' + request.auth.uid)).data.userId == request.auth.uid)
+        );
+    }
+
+    match /reward_claims/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner(userId) && isValidId(userId) && isValidRewardClaimCreate();
+      allow update: if isOwner(userId) && isValidId(userId) && isValidRewardClaimUpdate();
+      allow delete: if isAdmin();
+    }
+
+    match /leaderboard/{userId} {
+      allow get, list: if isSignedIn() || isAdmin();
+      allow create, update: if (isOwner(userId) || isAdmin()) && isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'name', 'xp', 'level', 'matchesPlayed', 'matchesWon', 'coinsWon', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'publicId', 'name', 'avatarUrl', 'ign', 'ffUid', 'xp', 'level', 'matchesPlayed', 'matchesWon', 'totalKills', 'coinsWon', 'weeklyWinnings', 'weeklyKills', 'weekKey', 'updatedAt']) &&
+        incoming().userId == userId &&
+        (!('publicId' in incoming()) || (incoming().publicId is string && incoming().publicId.matches('^ARN[0-9]{6}$'))) &&
+        incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80 &&
+        (!('avatarUrl' in incoming()) || (incoming().avatarUrl is string && incoming().avatarUrl.size() <= 300000)) &&
+        incoming().xp is number && incoming().xp >= 0 &&
+        incoming().level is int && incoming().level >= 1 &&
+        incoming().matchesPlayed is int && incoming().matchesPlayed >= 0 &&
+        incoming().matchesWon is int && incoming().matchesWon >= 0 &&
+        (!('totalKills' in incoming()) || (incoming().totalKills is int && incoming().totalKills >= 0)) &&
+        incoming().coinsWon is number && incoming().coinsWon >= 0 &&
+        (!('weeklyWinnings' in incoming()) || (incoming().weeklyWinnings is number && incoming().weeklyWinnings >= 0)) &&
+        (!('weeklyKills' in incoming()) || (incoming().weeklyKills is int && incoming().weeklyKills >= 0)) &&
+        (!('weekKey' in incoming()) || (incoming().weekKey is string && incoming().weekKey.size() <= 20)) &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if isAdmin();
+    }
+
+    function isValidBonusClaim(userId) {
+      let claim = getAfter(/databases/$(database)/documents/reward_claims/$(userId)).data;
+      return claim.lastClaimedAt == request.time &&
+        incoming().bonusBalance == existing().bonusBalance + claim.lastCoins;
     }
 
     match /users/{userId} {
@@ -435,7 +577,7 @@ service cloud.firestore {
         )
       );
 
-      allow update: if isValidId(userId) && isValidUser(incoming()) &&
+      allow update: if isValidId(userId) &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt && (
           isAdmin() || (
@@ -447,21 +589,30 @@ service cloud.firestore {
             incoming().referralRewarded == existing().referralRewarded &&
             incoming().referralCode == existing().referralCode &&
             (
-              // Action 1: Profile & Payout Details Update (balances untouched)
-              (incoming().depositBalance == existing().depositBalance &&
+              // Action 1: Profile, Avatar & Gaming Identity Update (balances untouched, publicId immutable once set)
+              (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'avatarUrl', 'publicId', 'savedUpiId', 'savedBankAccount', 'savedBankIfsc', 'ffIgn', 'ffUid', 'favoriteTournaments', 'updatedAt']) &&
+               incoming().depositBalance == existing().depositBalance &&
                incoming().winningBalance == existing().winningBalance &&
                incoming().bonusBalance == existing().bonusBalance &&
                incoming().kycStatus == existing().kycStatus &&
-               incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'savedUpiId', 'savedBankAccount', 'savedBankIfsc', 'updatedAt'])) ||
-              // Action 2: Atomic Wallet Deduction (never increases any balance)
-              (incoming().depositBalance <= existing().depositBalance &&
+               (!('publicId' in existing()) || existing().publicId == '' || incoming().publicId == existing().publicId)) ||
+              // Action 2: Atomic Balance Deduction (never increases any balance)
+              (incoming().diff(existing()).affectedKeys().hasOnly(['depositBalance', 'winningBalance', 'bonusBalance', 'xp', 'matchesPlayed', 'updatedAt']) &&
+               incoming().depositBalance <= existing().depositBalance &&
                incoming().winningBalance <= existing().winningBalance &&
                incoming().bonusBalance <= existing().bonusBalance &&
+               incoming().kycStatus == existing().kycStatus) ||
+              // Action 3: Server-time gated Daily Reward or Promo Claim
+              (incoming().diff(existing()).affectedKeys().hasOnly(['bonusBalance', 'xp', 'coinsWon', 'updatedAt']) &&
+               incoming().depositBalance == existing().depositBalance &&
+               incoming().winningBalance == existing().winningBalance &&
+               incoming().bonusBalance > existing().bonusBalance &&
+               incoming().bonusBalance <= existing().bonusBalance + 1000 &&
                incoming().kycStatus == existing().kycStatus &&
-               incoming().diff(existing()).affectedKeys().hasOnly(['depositBalance', 'winningBalance', 'bonusBalance', 'updatedAt']))
+               isValidBonusClaim(userId))
             )
           )
-        );
+        ) && isValidUser(incoming());
 
       allow delete: if isAdmin();
     }
@@ -482,12 +633,7 @@ service cloud.firestore {
     }
 
     match /tournament_registrations/{regId} {
-      allow get: if (isVerifiedUser() || isAdmin()) && (
-        regId.matches('^.*_' + request.auth.uid + '$') ||
-        (resource != null && resource.data.userId == request.auth.uid) ||
-        isAdmin()
-      );
-      allow list: if (isVerifiedUser() || isAdmin()) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow get, list: if isVerifiedUser() || isAdmin();
       allow create: if isValidId(regId) && isVerifiedUser() && isValidRegistration(incoming()) &&
         incoming().userId == request.auth.uid &&
         regId == incoming().tournamentId + '_' + request.auth.uid &&
@@ -530,7 +676,7 @@ service cloud.firestore {
         isAdmin() || (
           isVerifiedUser() &&
           incoming().userId == request.auth.uid &&
-          incoming().type in ['TOURNAMENT_ENTRY', 'GAME_ENTRY', 'WITHDRAWAL']
+          incoming().type in ['TOURNAMENT_ENTRY', 'GAME_ENTRY', 'WITHDRAWAL', 'DAILY_REWARD', 'TASK_REWARD', 'SPIN_WIN', 'QUIZ_WIN', 'PROMO_BONUS']
         )
       );
       allow update: if isAdmin() && isValidId(txId) && isValidTransaction(incoming()) &&

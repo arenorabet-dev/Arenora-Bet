@@ -1,0 +1,53 @@
+{
+  "packageId": "com.aistudio.arenorabet.x7k9pm",
+  "host": "arenora.netlify.app",
+  "name": "Arenora Bet",
+  "launcherName": "Arenora",
+  "display": "standalone",
+  "themeColor": "#0D0B24",
+  "themeColorDark": "#0D0B24",
+  "navigationColor": "#0D0B24",
+  "navigationColorDark": "#0D0B24",
+  "navigationDividerColor": "#0D0B24",
+  "navigationDividerColorDark": "#0D0B24",
+  "backgroundColor": "#0D0B24",
+  "enableNotifications": true,
+  "startUrl": "/",
+  "iconUrl": "https://arenora.netlify.app/icons/icon-512.png",
+  "maskableIconUrl": "https://arenora.netlify.app/icons/maskable-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./arenora-release.keystore",
+    "alias": "upload"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [
+    {
+      "name": "Tournaments",
+      "shortName": "Tournaments",
+      "url": "/?tab=TOURNAMENTS",
+      "chosenIconUrl": "https://arenora.netlify.app/icons/icon-192.png"
+    },
+    {
+      "name": "Admin Console",
+      "shortName": "Admin",
+      "url": "/admin",
+      "chosenIconUrl": "https://arenora.netlify.app/icons/icon-192.png"
+    }
+  ],
+  "generatorApp": "bubblewrap-cli",
+  "fallbackType": "customtabs",
+  "features": {
+    "locationDelegation": {
+      "enabled": false
+    }
+  },
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "orientation": "portrait",
+  "minSdkVersion": 24
+}

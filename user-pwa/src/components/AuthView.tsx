@@ -15,7 +15,7 @@ interface Props {
 export function AuthView({ notify }: Props) {
   const [mode, setMode] = useState<"LOGIN" | "SIGNUP">("LOGIN");
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
@@ -65,18 +65,18 @@ export function AuthView({ notify }: Props) {
     setBusy(true);
     try {
       if (mode === "LOGIN") {
-        await signInPlayer(email, password);
+        await signInPlayer(identifier, password);
       } else {
         await createPlayerAccount({
           name,
-          email,
+          email: identifier,
           password,
           phone,
           referralCodeInput: referralCode,
           ageAndStateDeclared: ageDeclared,
           tcAccepted
         });
-        notify("Welcome to Arenora Bet! Account ready.");
+        notify("Welcome to Arenora Bet! Your unique ARN ID is ready.");
       }
     } catch (err) {
       notify((err as Error).message, true);
@@ -86,33 +86,38 @@ export function AuthView({ notify }: Props) {
   }
 
   return (
-    <div className="min-h-screen bg-obsidian px-4 py-6 safe-top safe-bottom flex flex-col items-center justify-center">
+    <div className="min-h-screen arena-bg px-4 py-6 safe-top safe-bottom flex flex-col items-center justify-center">
       <div className="w-full max-w-md space-y-4">
         <InstallPrompt />
 
-        <div className="rounded-3xl border border-slate-800 bg-slatecard p-6 shadow-2xl space-y-5">
-          {/* Pro-Developer Dark Header + Logo */}
-          <div className="flex flex-col items-center text-center space-y-2">
+        <div className="gaming-card p-6 space-y-5 border-[#7C83FF]/30 shadow-2xl">
+          <div className="flex flex-col items-center text-center space-y-2.5">
             <img
-              src="/arenora-logo.png"
+              src="/logo.webp"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = "/logo.png";
+              }}
               alt="Arenora Bet Logo"
-              className="h-24 w-24 rounded-2xl border border-amber-500/40 bg-obsidian-deep object-contain p-1 shadow-lg"
+              className="h-24 w-24 rounded-2xl border border-[#7C83FF]/50 bg-[#15123A] object-contain p-1.5 shadow-[0_0_24px_rgba(124,131,255,0.3)]"
             />
             <div>
-              <h1 className="text-2xl font-black tracking-tight text-white">ARENORA BET</h1>
-              <p className="text-xs font-semibold text-amber-400">
+              <h1 className="font-display text-2xl font-black tracking-wider text-white">
+                ARENORA <span className="text-[#FFC933]">BET</span>
+              </h1>
+              <p className="text-xs font-semibold text-[#7C83FF]">
                 Free Fire Custom Rooms &bull; Real INR Rewards
               </p>
             </div>
           </div>
 
-          {/* Mode Switcher */}
-          <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-800 bg-obsidian-deep p-1">
+          <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#15123A] p-1 border border-white/[0.06]">
             <button
               type="button"
               onClick={() => setMode("LOGIN")}
-              className={`rounded-xl py-2.5 text-xs font-bold transition ${
-                mode === "LOGIN" ? "bg-amber-500 text-slate-950" : "text-slate-300"
+              className={`rounded-xl py-2.5 font-display text-xs font-bold transition ${
+                mode === "LOGIN"
+                  ? "bg-gradient-to-r from-[#7C83FF] to-[#A855F7] text-white shadow-md"
+                  : "text-[#8F8CB8]"
               }`}
             >
               Sign In
@@ -120,8 +125,10 @@ export function AuthView({ notify }: Props) {
             <button
               type="button"
               onClick={() => setMode("SIGNUP")}
-              className={`rounded-xl py-2.5 text-xs font-bold transition ${
-                mode === "SIGNUP" ? "bg-amber-500 text-slate-950" : "text-slate-300"
+              className={`rounded-xl py-2.5 font-display text-xs font-bold transition ${
+                mode === "SIGNUP"
+                  ? "bg-gradient-to-r from-[#7C83FF] to-[#A855F7] text-white shadow-md"
+                  : "text-[#8F8CB8]"
               }`}
             >
               Create Account
@@ -131,43 +138,47 @@ export function AuthView({ notify }: Props) {
           <form onSubmit={handleSubmit} className="space-y-3">
             {mode === "SIGNUP" && (
               <>
-                <label className="block text-xs text-slate-400">
+                <label className="block text-xs text-[#8F8CB8]">
                   Full Name
                   <input
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="Your full name"
-                    className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3.5 py-2.5 text-sm text-white outline-none focus:border-amber-500"
+                    placeholder="Your gamer name"
+                    className="mt-1 w-full rounded-xl border border-white/10 bg-[#15123A] px-3.5 py-2.5 text-sm text-white outline-none focus:border-[#7C83FF]"
                   />
                 </label>
-                <label className="block text-xs text-slate-400">
+                <label className="block text-xs text-[#8F8CB8]">
                   Mobile Number (+91)
                   <input
                     required
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="10-digit Indian mobile"
-                    className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3.5 py-2.5 text-sm text-white outline-none focus:border-amber-500"
+                    placeholder="10-digit mobile number"
+                    className="mt-1 w-full rounded-xl border border-white/10 bg-[#15123A] px-3.5 py-2.5 text-sm text-white outline-none focus:border-[#7C83FF]"
                   />
                 </label>
               </>
             )}
 
-            <label className="block text-xs text-slate-400">
-              Email Address
+            <label className="block text-xs text-[#8F8CB8]">
+              {mode === "LOGIN" ? "Email / Phone / User ID (ARN...)" : "Email Address"}
               <input
                 required
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3.5 py-2.5 text-sm text-white outline-none focus:border-amber-500"
+                type={mode === "LOGIN" ? "text" : "email"}
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder={
+                  mode === "LOGIN"
+                    ? "you@example.com or 9876543210 or ARN482910"
+                    : "you@example.com"
+                }
+                className="mt-1 w-full rounded-xl border border-white/10 bg-[#15123A] px-3.5 py-2.5 text-sm text-white outline-none focus:border-[#7C83FF]"
               />
             </label>
 
-            <label className="block text-xs text-slate-400">
+            <label className="block text-xs text-[#8F8CB8]">
               Password
               <div className="relative mt-1">
                 <input
@@ -176,23 +187,23 @@ export function AuthView({ notify }: Props) {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Min 8 characters"
-                  className="w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3.5 py-2.5 pr-10 text-sm text-white outline-none focus:border-amber-500"
+                  className="w-full rounded-xl border border-white/10 bg-[#15123A] px-3.5 py-2.5 pr-10 text-sm text-white outline-none focus:border-[#7C83FF]"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPass((v) => !v)}
                   aria-label="Toggle password visibility"
-                  className="absolute right-3 top-2.5 text-slate-400"
+                  className="absolute right-3 top-2.5 text-[#8F8CB8]"
                 >
                   {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
               {mode === "SIGNUP" && password.length > 0 && (
                 <div className="mt-1.5 flex items-center gap-1.5">
-                  <div className={`h-1 flex-1 rounded-full ${strength >= 1 ? "bg-red-400" : "bg-slate-800"}`} />
-                  <div className={`h-1 flex-1 rounded-full ${strength >= 2 ? "bg-amber-400" : "bg-slate-800"}`} />
-                  <div className={`h-1 flex-1 rounded-full ${strength >= 3 ? "bg-emerald-400" : "bg-slate-800"}`} />
-                  <span className="text-[10px] text-slate-400">
+                  <div className={`h-1 flex-1 rounded-full ${strength >= 1 ? "bg-[#EF4444]" : "bg-white/10"}`} />
+                  <div className={`h-1 flex-1 rounded-full ${strength >= 2 ? "bg-[#FFC933]" : "bg-white/10"}`} />
+                  <div className={`h-1 flex-1 rounded-full ${strength >= 3 ? "bg-[#22C55E]" : "bg-white/10"}`} />
+                  <span className="text-[10px] text-[#8F8CB8]">
                     {strength === 3 ? "Strong" : strength === 2 ? "Good" : "Weak"}
                   </span>
                 </div>
@@ -201,39 +212,39 @@ export function AuthView({ notify }: Props) {
 
             {mode === "SIGNUP" && (
               <>
-                <label className="block text-xs text-slate-400">
+                <label className="block text-xs text-[#8F8CB8]">
                   Referral Code (Optional)
                   <div className="relative mt-1">
                     <input
                       value={referralCode}
                       onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
                       placeholder="ARXXXX"
-                      className="w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3.5 py-2.5 pr-9 text-sm uppercase text-white outline-none focus:border-amber-500"
+                      className="w-full rounded-xl border border-white/10 bg-[#15123A] px-3.5 py-2.5 pr-9 text-sm uppercase text-white outline-none focus:border-[#7C83FF]"
                     />
                     {refValid === true && (
-                      <CheckCircle2 className="absolute right-3 top-2.5 h-4 w-4 text-emerald-400" />
+                      <CheckCircle2 className="absolute right-3 top-2.5 h-4 w-4 text-[#22C55E]" />
                     )}
                     {refValid === false && (
-                      <XCircle className="absolute right-3 top-2.5 h-4 w-4 text-red-400" />
+                      <XCircle className="absolute right-3 top-2.5 h-4 w-4 text-[#EF4444]" />
                     )}
                   </div>
                 </label>
 
-                <label className="flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer pt-1">
+                <label className="flex items-start gap-2.5 text-xs text-[#8F8CB8] cursor-pointer pt-1">
                   <input
                     type="checkbox"
                     checked={ageDeclared}
                     onChange={(e) => setAgeDeclared(e.target.checked)}
-                    className="mt-0.5 accent-amber-500"
+                    className="mt-0.5 accent-[#7C83FF]"
                   />
-                  <span>I am 18+ years old and do not reside in a restricted Indian state (AP, AS, NL, OR, SK, TG, TN).</span>
+                  <span>I confirm I am 18+ years old and reside where esports rewards are permitted.</span>
                 </label>
-                <label className="flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer">
+                <label className="flex items-start gap-2.5 text-xs text-[#8F8CB8] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={tcAccepted}
                     onChange={(e) => setTcAccepted(e.target.checked)}
-                    className="mt-0.5 accent-amber-500"
+                    className="mt-0.5 accent-[#7C83FF]"
                   />
                   <span>I agree to Arenora Bet&apos;s Terms of Service &amp; Fair Play Policy.</span>
                 </label>
@@ -242,7 +253,7 @@ export function AuthView({ notify }: Props) {
 
             <button
               disabled={busy}
-              className="w-full rounded-xl bg-amber-500 py-3 text-sm font-extrabold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+              className="touch-target w-full rounded-2xl bg-gradient-to-r from-[#7C83FF] to-[#A855F7] py-3 font-display text-sm font-extrabold text-white disabled:opacity-50 gaming-glow-btn"
             >
               {busy ? "Please wait..." : mode === "LOGIN" ? "Sign In to Arena" : "Create Account & Enter"}
             </button>
@@ -252,22 +263,50 @@ export function AuthView({ notify }: Props) {
                 type="button"
                 onClick={async () => {
                   try {
-                    await sendResetPassword(email);
-                    notify("Password reset link sent to your email.");
+                    await sendResetPassword(identifier);
+                    notify("Password reset link sent to your linked email.");
                   } catch (err) {
                     notify((err as Error).message, true);
                   }
                 }}
-                className="flex w-full items-center justify-center gap-1.5 pt-1 text-xs font-semibold text-sky-400 hover:underline"
+                className="flex w-full items-center justify-center gap-1.5 pt-1 text-xs font-semibold text-[#7C83FF] hover:underline"
               >
                 <KeyRound className="h-3.5 w-3.5" /> Forgot Password?
               </button>
             )}
           </form>
 
-          <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-500 pt-1 border-t border-slate-800/80">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-            <span>Encrypted Real-INR Wallet &bull; Instant Lobby Settlement</span>
+          <div className="space-y-1.5 text-center text-[11px] text-[#8F8CB8] pt-2 border-t border-white/[0.06]">
+            <div className="flex items-center justify-center gap-1.5">
+              <ShieldCheck className="h-3.5 w-3.5 text-[#22C55E]" />
+              <span>18+ Only &bull; Manual UPI QR &amp; Crypto INR Wallet</span>
+            </div>
+            <div className="flex items-center justify-center gap-3 text-[10px]">
+              <a
+                href="/privacy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  window.history.pushState({}, "", "/privacy");
+                  window.dispatchEvent(new PopStateEvent("popstate"));
+                }}
+                className="text-[#7C83FF] hover:underline"
+              >
+                Privacy Policy
+              </a>
+              <span>&bull;</span>
+              <a
+                href="/terms"
+                onClick={(e) => {
+                  e.preventDefault();
+                  window.history.pushState({}, "", "/terms");
+                  window.dispatchEvent(new PopStateEvent("popstate"));
+                }}
+                className="text-[#7C83FF] hover:underline"
+              >
+                Terms &amp; Fair Play
+              </a>
+            </div>
+            <div className="text-[10px] opacity-80">Not affiliated with Garena Free Fire.</div>
           </div>
         </div>
       </div>

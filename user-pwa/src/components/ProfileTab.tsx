@@ -1,26 +1,51 @@
 import { useState } from "react";
-import { Copy, Gift, LogOut, Save, Share2, User as UserIcon } from "lucide-react";
 import { signOut } from "firebase/auth";
+import {
+  Award,
+  Camera,
+  Copy,
+  Gift,
+  LogOut,
+  Save,
+  Share2,
+  ShieldCheck,
+  Trophy
+} from "lucide-react";
 import { auth } from "../firebase";
-import { ReferralRecord, UserProfile, formatInr } from "../types";
-import { savePayoutDetails } from "../services/playerFirestore";
+import { ReferralRecord, UserProfile, formatInr, getUserLevel } from "../types";
+import {
+  savePresetAvatar,
+  updateGamingProfile,
+  uploadAndSaveAvatar
+} from "../services/playerFirestore";
+import { AvatarDisplay } from "./ui/AvatarDisplay";
+import { AvatarPickerModal } from "./ui/AvatarPickerModal";
 
-interface Props {
+interface ProfileTabProps {
   profile: UserProfile;
   referrals: ReferralRecord[];
+  isAdmin?: boolean;
+  onOpenAdmin?: () => void;
   notify: (msg: string, isError?: boolean) => void;
 }
 
-export function ProfileTab({ profile, referrals, notify }: Props) {
+export function ProfileTab({
+  profile,
+  referrals,
+  isAdmin = false,
+  onOpenAdmin,
+  notify
+}: ProfileTabProps) {
   const [name, setName] = useState(profile.name || "");
   const [phone, setPhone] = useState(profile.phone || "");
-  const [upiId, setUpiId] = useState(profile.savedUpiId || "");
-  const [bankAcc, setBankAcc] = useState(profile.savedBankAccount || "");
-  const [bankIfsc, setBankIfsc] = useState(profile.savedBankIfsc || "");
+  const [ffIgn, setFfIgn] = useState(profile.ffIgn || "");
+  const [ffUid, setFfUid] = useState(profile.ffUid || "");
   const [busy, setBusy] = useState(false);
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
 
+  const levelInfo = getUserLevel(profile.xp || 0);
   const inviteUrl = `${window.location.origin}/?ref=${profile.referralCode}`;
-  const earnedTotal = referrals
+  const earnedInr = referrals
     .filter((r) => r.status === "REWARDED")
     .reduce((sum, r) => sum + (r.rewardAmountInr || 0), 0);
 
@@ -28,14 +53,20 @@ export function ProfileTab({ profile, referrals, notify }: Props) {
     e.preventDefault();
     setBusy(true);
     try {
-      await savePayoutDetails({
+      await updateGamingProfile({
         name,
         phone,
-        savedUpiId: upiId,
-        savedBankAccount: bankAcc,
-        savedBankIfsc: bankIfsc
+        ffIgn,
+        ffUid,
+        publicId: profile.publicId,
+        avatarUrl: profile.avatarUrl,
+        xp: profile.xp || 0,
+        matchesPlayed: profile.matchesPlayed || 0,
+        matchesWon: profile.matchesWon || 0,
+        totalKills: profile.totalKills || 0,
+        coinsWon: profile.coinsWon || 0
       });
-      notify("Profile & payout details saved!");
+      notify("Player profile saved!");
     } catch (err) {
       notify((err as Error).message, true);
     } finally {
@@ -44,40 +75,148 @@ export function ProfileTab({ profile, referrals, notify }: Props) {
   }
 
   return (
-    <div className="space-y-5">
-      {/* Player Card */}
-      <div className="rounded-2xl border border-slate-800 bg-slatecard p-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-500/40 bg-obsidian-deep text-amber-400">
-            <UserIcon className="h-6 w-6" />
+    <div className="space-y-4">
+      {/* Player Avatar, ARN ID & Stats Card */}
+      <div className="gaming-card p-4 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="relative shrink-0">
+              <AvatarDisplay
+                name={profile.name}
+                avatarUrl={profile.avatarUrl}
+                sizeClass="h-16 w-16"
+                textSizeClass="text-xl"
+                roundedClass="rounded-2xl"
+                className="border-2 border-[#7C83FF]/70 shadow-lg"
+              />
+              <button
+                type="button"
+                onClick={() => setAvatarModalOpen(true)}
+                aria-label="Edit Photo"
+                className="absolute -bottom-1.5 -right-1.5 h-7 w-7 rounded-lg bg-[#FFC933] text-[#0D0B24] border-2 border-[#1B1744] flex items-center justify-center shadow"
+              >
+                <Camera className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="min-w-0">
+              <div className="font-display text-base font-extrabold text-white truncate">
+                {profile.name}
+              </div>
+              <div className="text-xs text-[#8F8CB8] truncate">{profile.email}</div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                {profile.publicId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(profile.publicId || "");
+                      notify(`Copied User ID: ${profile.publicId}`);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md bg-[#FFC933]/15 border border-[#FFC933]/40 px-2 py-0.5 font-numbers text-[11px] font-bold text-[#FFC933]"
+                  >
+                    ID: {profile.publicId} <Copy className="h-3 w-3" />
+                  </button>
+                )}
+                {profile.ffIgn && (
+                  <span className="rounded-md bg-[#241F57] px-2 py-0.5 text-[10px] font-bold text-[#7C83FF]">
+                    IGN: {profile.ffIgn}
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
-          <div>
-            <div className="font-extrabold text-white">{profile.name}</div>
-            <div className="text-xs text-slate-400">{profile.email}</div>
-            <div className="text-[11px] text-emerald-300">{profile.phone}</div>
+
+          <button
+            type="button"
+            onClick={() => signOut(auth)}
+            className="touch-target inline-flex items-center gap-1.5 rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs font-bold text-[#EF4444] shrink-0"
+          >
+            <LogOut className="h-3.5 w-3.5" /> Logout
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setAvatarModalOpen(true)}
+          className="w-full py-2 rounded-xl border border-[#7C83FF]/35 bg-[#241F57]/70 hover:bg-[#241F57] text-xs font-bold text-white flex items-center justify-center gap-2 transition"
+        >
+          <Camera className="h-3.5 w-3.5 text-[#FFC933]" /> Edit Photo (16 Presets or Gallery Upload)
+        </button>
+
+        {/* XP / Level Bar */}
+        <div className="rounded-2xl bg-[#15123A] p-3 border border-white/[0.06] space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="inline-flex items-center gap-1.5 font-display font-bold text-[#FFC933]">
+              <Award className="h-4 w-4" /> Level {levelInfo.level}
+            </span>
+            <span className="font-numbers text-[11px] text-[#8F8CB8]">
+              {levelInfo.currentXp}/{levelInfo.nextLevelXp} XP
+            </span>
+          </div>
+          <div className="h-2 w-full rounded-full bg-[#0D0B24] overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#7C83FF] via-[#A855F7] to-[#FFC933] transition-all"
+              style={{ width: `${levelInfo.progressPct}%` }}
+            />
           </div>
         </div>
-        <button
-          onClick={() => signOut(auth)}
-          className="inline-flex items-center gap-1 rounded-xl border border-red-500/35 bg-red-500/15 px-3 py-2 text-xs font-bold text-red-300"
-        >
-          <LogOut className="h-3.5 w-3.5" /> Sign Out
-        </button>
+
+        {/* Player Stats */}
+        <div className="grid grid-cols-4 gap-2">
+          <div className="rounded-2xl bg-[#15123A] p-2.5 text-center border border-white/[0.06]">
+            <div className="text-[10px] uppercase text-[#8F8CB8]">Played</div>
+            <div className="mt-0.5 font-numbers text-base font-black text-white">
+              {profile.matchesPlayed || 0}
+            </div>
+          </div>
+          <div className="rounded-2xl bg-[#15123A] p-2.5 text-center border border-white/[0.06]">
+            <div className="text-[10px] uppercase text-[#8F8CB8]">Won</div>
+            <div className="mt-0.5 font-numbers text-base font-black text-[#22C55E]">
+              {profile.matchesWon || 0}
+            </div>
+          </div>
+          <div className="rounded-2xl bg-[#15123A] p-2.5 text-center border border-white/[0.06]">
+            <div className="text-[10px] uppercase text-[#8F8CB8]">Kills</div>
+            <div className="mt-0.5 font-numbers text-base font-black text-[#7C83FF]">
+              {profile.totalKills || 0}
+            </div>
+          </div>
+          <div className="rounded-2xl bg-[#15123A] p-2.5 text-center border border-white/[0.06]">
+            <div className="text-[10px] uppercase text-[#8F8CB8]">Won INR</div>
+            <div className="mt-0.5 font-numbers text-base font-black text-[#FFC933] truncate">
+              {formatInr(profile.coinsWon || 0)}
+            </div>
+          </div>
+        </div>
       </div>
 
-      {/* Real INR Refer & Earn */}
-      <div className="rounded-2xl border border-emerald-500/35 bg-slatecard p-4 space-y-3">
+      {isAdmin && onOpenAdmin && (
+        <button
+          type="button"
+          onClick={onOpenAdmin}
+          className="touch-target flex w-full items-center justify-center gap-2 rounded-2xl border border-[#FFC933]/40 bg-[#FFC933]/15 py-3 font-display text-xs font-extrabold text-[#FFC933]"
+        >
+          <ShieldCheck className="h-4 w-4" /> Launch Admin Console (/admin)
+        </button>
+      )}
+
+      {/* Refer & Earn INR */}
+      <div className="gaming-card p-4 space-y-3 border-[#7C83FF]/30">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 font-bold text-emerald-300">
-            <Gift className="h-5 w-5" />
+          <div className="flex items-center gap-2 font-display text-sm font-bold text-white">
+            <Gift className="h-4 w-4 text-[#A855F7]" />
             <span>Refer &amp; Earn Real INR</span>
           </div>
-          <span className="text-xs font-extrabold text-white">Earned: {formatInr(earnedTotal)}</span>
+          <span className="inline-flex items-center gap-1 font-numbers text-xs font-bold text-[#FFC933]">
+            <Trophy className="h-3.5 w-3.5" /> {formatInr(earnedInr)} Earned
+          </span>
         </div>
-        <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-obsidian-deep px-3.5 py-2.5">
+
+        <div className="flex items-center justify-between rounded-xl bg-[#15123A] px-3.5 py-2.5 border border-white/[0.06]">
           <div>
-            <div className="text-[11px] text-slate-400">Your Referral Code</div>
-            <div className="font-mono text-base font-black text-amber-300">{profile.referralCode}</div>
+            <div className="text-[10px] text-[#8F8CB8]">Invite Code</div>
+            <div className="font-numbers text-base font-black text-[#FFC933]">
+              {profile.referralCode}
+            </div>
           </div>
           <div className="flex gap-2">
             <button
@@ -86,36 +225,39 @@ export function ProfileTab({ profile, referrals, notify }: Props) {
                 navigator.clipboard?.writeText(profile.referralCode);
                 notify("Referral code copied!");
               }}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-700 px-3 py-1.5 text-xs font-bold text-white"
+              className="rounded-xl bg-[#241F57] px-3 py-2 text-xs font-bold text-white inline-flex items-center gap-1"
             >
-              <Copy className="h-3.5 w-3.5" /> Code
+              <Copy className="h-3.5 w-3.5" /> Copy
             </button>
             <button
               type="button"
               onClick={() => {
                 if (navigator.share) {
-                  navigator.share({
-                    title: "Join Arenora Bet",
-                    text: `Use my referral code ${profile.referralCode} to join Arenora Bet!`,
-                    url: inviteUrl
-                  }).catch(() => {});
+                  navigator
+                    .share({
+                      title: "Join Arenora Bet",
+                      text: `Use my invite code ${profile.referralCode} on Arenora Bet & earn INR rewards!`,
+                      url: inviteUrl
+                    })
+                    .catch(() => {});
                 } else {
                   navigator.clipboard?.writeText(inviteUrl);
                   notify("Invite link copied!");
                 }
               }}
-              className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950"
+              className="rounded-xl bg-[#7C83FF] px-3 py-2 text-xs font-bold text-white inline-flex items-center gap-1"
             >
-              <Share2 className="h-3.5 w-3.5" /> Invite
+              <Share2 className="h-3.5 w-3.5" /> Share
             </button>
           </div>
         </div>
+
         {referrals.length > 0 && (
           <div className="space-y-1.5 pt-1">
             {referrals.map((r) => (
-              <div key={r.id} className="flex items-center justify-between text-xs text-slate-300">
+              <div key={r.id} className="flex items-center justify-between text-xs text-[#8F8CB8]">
                 <span>{r.referredNameMasked}</span>
-                <span className="font-bold text-emerald-300">
+                <span className="font-bold text-[#22C55E]">
                   {r.status} {r.rewardAmountInr > 0 ? `(+${formatInr(r.rewardAmountInr)})` : ""}
                 </span>
               </div>
@@ -124,40 +266,72 @@ export function ProfileTab({ profile, referrals, notify }: Props) {
         )}
       </div>
 
-      {/* Saved Profile & Payout Settings (No KYC!) */}
-      <form onSubmit={handleSave} className="rounded-2xl border border-slate-800 bg-slatecard p-4 space-y-3">
-        <div className="font-bold text-white text-sm">Profile &amp; Saved Payout Methods</div>
+      {/* Edit Gaming Profile */}
+      <form onSubmit={handleSave} className="gaming-card p-4 space-y-3">
+        <div className="font-display text-sm font-bold text-white">Edit Gaming Profile</div>
         <div className="grid gap-2.5 sm:grid-cols-2">
-          <label className="block text-xs text-slate-400">
-            Full Name
-            <input value={name} onChange={(e) => setName(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
+          <label className="block text-xs text-[#8F8CB8]">
+            Display Name
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-white/10 bg-[#15123A] px-3 py-2.5 text-sm text-white outline-none focus:border-[#7C83FF]"
+            />
           </label>
-          <label className="block text-xs text-slate-400">
-            Phone
-            <input value={phone} onChange={(e) => setPhone(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
+          <label className="block text-xs text-[#8F8CB8]">
+            Mobile Number
+            <input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-white/10 bg-[#15123A] px-3 py-2.5 text-sm text-white outline-none focus:border-[#7C83FF]"
+            />
           </label>
         </div>
-        <label className="block text-xs text-slate-400">
-          Saved UPI ID
-          <input value={upiId} onChange={(e) => setUpiId(e.target.value)} placeholder="name@upi" className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
-        </label>
+
         <div className="grid gap-2.5 sm:grid-cols-2">
-          <label className="block text-xs text-slate-400">
-            Bank Account Number
-            <input value={bankAcc} onChange={(e) => setBankAcc(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
+          <label className="block text-xs text-[#8F8CB8]">
+            Free Fire IGN
+            <input
+              value={ffIgn}
+              onChange={(e) => setFfIgn(e.target.value)}
+              placeholder="e.g. ARENORA_PRO"
+              className="mt-1 w-full rounded-xl border border-white/10 bg-[#15123A] px-3 py-2.5 text-sm text-white outline-none focus:border-[#7C83FF]"
+            />
           </label>
-          <label className="block text-xs text-slate-400">
-            IFSC Code
-            <input value={bankIfsc} onChange={(e) => setBankIfsc(e.target.value.toUpperCase())} className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
+          <label className="block text-xs text-[#8F8CB8]">
+            Free Fire UID
+            <input
+              value={ffUid}
+              onChange={(e) => setFfUid(e.target.value)}
+              placeholder="Numeric UID"
+              className="mt-1 w-full rounded-xl border border-white/10 bg-[#15123A] px-3 py-2.5 text-sm text-white outline-none focus:border-[#7C83FF]"
+            />
           </label>
         </div>
+
         <button
+          type="submit"
           disabled={busy}
-          className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-500 py-2.5 text-sm font-extrabold text-slate-950 disabled:opacity-40"
+          className="touch-target flex w-full items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#7C83FF] to-[#A855F7] py-3 font-display text-xs font-extrabold text-white disabled:opacity-40 gaming-glow-btn"
         >
-          <Save className="h-4 w-4" /> Save Payout Details
+          <Save className="h-4 w-4" /> Save Profile
         </button>
       </form>
+
+      <AvatarPickerModal
+        open={avatarModalOpen}
+        currentAvatarUrl={profile.avatarUrl}
+        userName={profile.name}
+        onClose={() => setAvatarModalOpen(false)}
+        onSavePreset={async (presetUrl) => {
+          await savePresetAvatar(presetUrl, profile);
+          notify("Avatar updated!");
+        }}
+        onSaveUploadedFile={async (blob, dataUrl) => {
+          await uploadAndSaveAvatar(blob, dataUrl, profile);
+          notify("Profile photo uploaded!");
+        }}
+      />
     </div>
   );
 }

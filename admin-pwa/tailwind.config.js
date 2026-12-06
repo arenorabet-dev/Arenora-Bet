@@ -4,14 +4,19 @@ export default {
   theme: {
     extend: {
       colors: {
-        obsidian: "#090d14",
-        "obsidian-deep": "#05080d",
-        slatecard: "#101622",
-        "slate-elevated": "#161e2e",
-        amberbrand: "#f59e0b",
-        goldbrand: "#fbbf24",
-        emeraldbrand: "#10b981",
-        cyanbrand: "#0ea5e9"
+        obsidian: "#0D0B24",
+        "obsidian-deep": "#15123A",
+        slatecard: "#1B1744",
+        "slate-elevated": "#241F57",
+        amberbrand: "#7C83FF",
+        goldbrand: "#FFC933",
+        emeraldbrand: "#22C55E",
+        cyanbrand: "#A855F7"
+      },
+      fontFamily: {
+        display: ["Orbitron", "Rajdhani", "sans-serif"],
+        sans: ["Poppins", "system-ui", "sans-serif"],
+        numbers: ["Rajdhani", "Orbitron", "sans-serif"]
       }
     }
   },

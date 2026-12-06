@@ -31,6 +31,7 @@ export function FreeFireTab({ tournaments, registrations, notify }: Props) {
   >({});
   const [prizeTarget, setPrizeTarget] = useState<Tournament | null>(null);
   const [prizeRegId, setPrizeRegId] = useState("");
+  const [prizePosition, setPrizePosition] = useState("1");
   const [prizeKills, setPrizeKills] = useState("5");
   const [prizeAmt, setPrizeAmt] = useState("500");
   const [prizeSummary, setPrizeSummary] = useState("");
@@ -151,7 +152,7 @@ export function FreeFireTab({ tournaments, registrations, notify }: Props) {
             <div key={t.id} className="rounded-2xl border border-slate-800 bg-slatecard p-4 space-y-2.5">
               {t.bannerImageBase64 && (
                 <img
-                  src={`data:image/jpeg;base64,${t.bannerImageBase64}`}
+                  src={t.bannerImageBase64.startsWith("data:") ? t.bannerImageBase64 : `data:image/jpeg;base64,${t.bannerImageBase64}`}
                   alt={t.title}
                   className="max-h-36 w-full rounded-xl object-cover border border-slate-800"
                 />
@@ -253,9 +254,19 @@ export function FreeFireTab({ tournaments, registrations, notify }: Props) {
                       </option>
                     ))}
                 </select>
-                <div className="grid grid-cols-2 gap-2">
-                  <input type="number" value={prizeKills} onChange={(e) => setPrizeKills(e.target.value)} placeholder="Kills" className="rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
-                  <input type="number" value={prizeAmt} onChange={(e) => setPrizeAmt(e.target.value)} placeholder="Prize INR" className="rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="text-xs text-slate-400">
+                    Position #
+                    <input type="number" min={1} value={prizePosition} onChange={(e) => setPrizePosition(e.target.value)} placeholder="1" className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
+                  </label>
+                  <label className="text-xs text-slate-400">
+                    Kills
+                    <input type="number" min={0} value={prizeKills} onChange={(e) => setPrizeKills(e.target.value)} placeholder="Kills" className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
+                  </label>
+                  <label className="text-xs text-slate-400">
+                    Prize ₹
+                    <input type="number" min={0} value={prizeAmt} onChange={(e) => setPrizeAmt(e.target.value)} placeholder="Prize INR" className="mt-1 w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
+                  </label>
                 </div>
                 <input value={prizeSummary} onChange={(e) => setPrizeSummary(e.target.value)} placeholder="Summary (optional)" className="w-full rounded-xl border border-slate-700 bg-obsidian-deep px-3 py-2 text-sm text-white" />
               </>
@@ -270,9 +281,16 @@ export function FreeFireTab({ tournaments, registrations, notify }: Props) {
                   onClick={async () => {
                     setBusy(true);
                     try {
-                      await distributeTournamentPrize(prizeTarget.id, prizeRegId, Number(prizeKills) || 0, Number(prizeAmt) || 0, prizeSummary);
+                      await distributeTournamentPrize(
+                        prizeTarget.id,
+                        prizeRegId,
+                        Number(prizePosition) || 1,
+                        Number(prizeKills) || 0,
+                        Number(prizeAmt) || 0,
+                        prizeSummary
+                      );
                       setPrizeTarget(null);
-                      notify("Prize credited to winner's Winning Balance.");
+                      notify("Prize credited to winner's Winning Balance & Rank updated.");
                     } catch (err) {
                       notify((err as Error).message, true);
                     } finally {

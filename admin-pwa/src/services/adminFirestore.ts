@@ -13,7 +13,7 @@ import {
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { auth, db, functions } from "../firebase";
-import { GameEntry, ReferralSettings, summarizeRoundPool } from "../types";
+import { GameEntry, ReferralSettings, getCurrentWeekKey, getUserLevel, summarizeRoundPool } from "../types";
 
 const ADMIN_EMAIL = "arenorabet@gmail.com";
 
@@ -465,14 +465,49 @@ export async function settleGameRound(
       tx.update(d.ref, { status: "LOST", payout: 0 });
     }
 
+    const currentWeek = getCurrentWeekKey();
     for (const [uid, winAmt] of payoutByUser.entries()) {
       const uSnap = userSnaps.get(uid);
       if (uSnap && uSnap.exists()) {
         const curWin = Number(uSnap.get("winningBalance") || 0);
+        const nextTotalWon = Math.round((Number(uSnap.get("coinsWon") || 0) + winAmt) * 100) / 100;
+        const nextMatchesWon = Number(uSnap.get("matchesWon") || 0) + 1;
+        const prevWk = String(uSnap.get("weekKey") || "");
+        const prevWkWin = prevWk === currentWeek ? Number(uSnap.get("weeklyWinnings") || 0) : 0;
+        const nextWkWin = Math.round((prevWkWin + winAmt) * 100) / 100;
+        const nextXp = Number(uSnap.get("xp") || 0) + 20;
+
         tx.update(uSnap.ref, {
-          winningBalance: curWin + winAmt,
+          winningBalance: Math.round((curWin + winAmt) * 100) / 100,
+          coinsWon: nextTotalWon,
+          matchesWon: nextMatchesWon,
+          weeklyWinnings: nextWkWin,
+          weekKey: currentWeek,
+          xp: nextXp,
           updatedAt: serverTimestamp()
         });
+
+        const lbPatch: Record<string, unknown> = {
+          userId: uid,
+          name: String(uSnap.get("name") || "Player"),
+          avatarUrl: String(uSnap.get("avatarUrl") || ""),
+          ign: String(uSnap.get("ffIgn") || ""),
+          ffUid: String(uSnap.get("ffUid") || ""),
+          xp: nextXp,
+          level: getUserLevel(nextXp),
+          matchesPlayed: Number(uSnap.get("matchesPlayed") || 0),
+          matchesWon: nextMatchesWon,
+          totalKills: Number(uSnap.get("totalKills") || 0),
+          coinsWon: nextTotalWon,
+          weeklyWinnings: nextWkWin,
+          weeklyKills: prevWk === currentWeek ? Number(uSnap.get("weeklyKills") || 0) : 0,
+          weekKey: currentWeek,
+          updatedAt: serverTimestamp()
+        };
+        const pid = String(uSnap.get("publicId") || "");
+        if (/^ARN[0-9]{6}$/.test(pid)) lbPatch.publicId = pid;
+        tx.set(doc(db, "leaderboard", uid), lbPatch, { merge: true });
+
         tx.set(doc(collection(db, "transactions")), {
           userId: uid,
           type: "GAME_WIN",
@@ -513,8 +548,25 @@ export async function autoSettleLeastPayoutRound(roundId: string): Promise<strin
 
 export async function triggerAutoSettleExpired() {
   requireAdminAuth();
-  const fn = httpsCallable(functions, "settleExpiredGameRounds");
-  await fn({});
+  try {
+    const fn = httpsCallable(functions, "settleExpiredGameRounds");
+    await fn({});
+    return;
+  } catch {
+    // Fallback to direct Admin Firestore settlement when Cloud Functions are not deployed
+  }
+
+  const openSnap = await getDocs(
+    query(collection(db, "game_rounds"), where("status", "==", "OPEN"))
+  );
+  const nowMs = Date.now();
+  for (const d of openSnap.docs) {
+    const endsAt = Number(d.get("endsAtMillis") || 0);
+    if (endsAt > 0 && endsAt <= nowMs) {
+      await autoSettleLeastPayoutRound(d.id).catch(() => {});
+    }
+  }
+  await syncLiveGameRounds();
 }
 
 export async function createGameRound(params: {
@@ -701,6 +753,7 @@ export async function updateTournamentRoom(
 export async function distributeTournamentPrize(
   tournamentId: string,
   registrationId: string,
+  position: number,
   kills: number,
   prizeAmount: number,
   resultSummary: string
@@ -708,6 +761,10 @@ export async function distributeTournamentPrize(
   const { uid: adminUid, email: adminEmail } = requireAdminAuth();
   const regRef = doc(db, "tournament_registrations", registrationId);
   const tourneyRef = doc(db, "tournaments", tournamentId);
+  const cleanPos = Math.max(0, Math.min(200, Math.floor(position || 0)));
+  const cleanKills = Math.max(0, Math.floor(kills || 0));
+  const cleanPrize = Math.max(0, Math.round((Number(prizeAmount) || 0) * 100) / 100);
+  const currentWeek = getCurrentWeekKey();
 
   await runTransaction(db, async (tx) => {
     const regSnap = await tx.get(regRef);
@@ -721,25 +778,77 @@ export async function distributeTournamentPrize(
     if (!userSnap.exists()) throw new Error("Winner account missing.");
 
     const curWin = Number(userSnap.get("winningBalance") || 0);
+    const curWonTotal = Number(userSnap.get("coinsWon") || 0);
+    const curMatchesWon = Number(userSnap.get("matchesWon") || 0);
+    const curTotalKills = Number(userSnap.get("totalKills") || 0);
+    const curXp = Number(userSnap.get("xp") || 0);
+    const curPlayed = Number(userSnap.get("matchesPlayed") || 0);
+    const prevWeekKey = String(userSnap.get("weekKey") || "");
+    const prevWeeklyWin = prevWeekKey === currentWeek ? Number(userSnap.get("weeklyWinnings") || 0) : 0;
+    const prevWeeklyKills = prevWeekKey === currentWeek ? Number(userSnap.get("weeklyKills") || 0) : 0;
     const prevPrize = Number(regSnap.get("prizeWon") || 0);
 
-    tx.update(userRef, { winningBalance: curWin + prizeAmount, updatedAt: serverTimestamp() });
-    tx.update(regRef, { kills: Math.floor(kills), prizeWon: prevPrize + prizeAmount });
-    tx.update(tourneyRef, {
-      status: "COMPLETED",
-      resultSummary: (resultSummary.trim() || `Winner: ${ign} (${kills} kills)`).slice(0, 500),
+    const nextTotalWon = Math.round((curWonTotal + cleanPrize) * 100) / 100;
+    const nextMatchesWon = curMatchesWon + (cleanPos === 1 || cleanPrize > 0 ? 1 : 0);
+    const nextTotalKills = curTotalKills + cleanKills;
+    const nextWeeklyWin = Math.round((prevWeeklyWin + cleanPrize) * 100) / 100;
+    const nextWeeklyKills = prevWeeklyKills + cleanKills;
+    const nextXp = curXp + (cleanPos === 1 ? 100 : 40) + cleanKills * 5;
+
+    tx.update(userRef, {
+      winningBalance: Math.round((curWin + cleanPrize) * 100) / 100,
+      coinsWon: nextTotalWon,
+      matchesWon: nextMatchesWon,
+      totalKills: nextTotalKills,
+      weeklyWinnings: nextWeeklyWin,
+      weeklyKills: nextWeeklyKills,
+      weekKey: currentWeek,
+      xp: nextXp,
       updatedAt: serverTimestamp()
     });
-    if (prizeAmount > 0) {
+
+    const boardData: Record<string, unknown> = {
+      userId: winnerUid,
+      name: String(userSnap.get("name") || "Player"),
+      avatarUrl: String(userSnap.get("avatarUrl") || ""),
+      ign: String(userSnap.get("ffIgn") || ign),
+      ffUid: String(userSnap.get("ffUid") || regSnap.get("uid") || ""),
+      xp: nextXp,
+      level: getUserLevel(nextXp),
+      matchesPlayed: curPlayed,
+      matchesWon: nextMatchesWon,
+      totalKills: nextTotalKills,
+      coinsWon: nextTotalWon,
+      weeklyWinnings: nextWeeklyWin,
+      weeklyKills: nextWeeklyKills,
+      weekKey: currentWeek,
+      updatedAt: serverTimestamp()
+    };
+    const pid = String(userSnap.get("publicId") || "");
+    if (/^ARN[0-9]{6}$/.test(pid)) boardData.publicId = pid;
+    tx.set(doc(db, "leaderboard", winnerUid), boardData, { merge: true });
+
+    tx.update(regRef, {
+      position: cleanPos,
+      kills: cleanKills,
+      prizeWon: Math.round((prevPrize + cleanPrize) * 100) / 100
+    });
+    const posTag = cleanPos > 0 ? `#${cleanPos} ` : "";
+    tx.update(tourneyRef, {
+      status: "COMPLETED",
+      resultSummary: (resultSummary.trim() || `${posTag}${ign} (${cleanKills} kills • ₹${cleanPrize})`).slice(0, 500),
+      updatedAt: serverTimestamp()
+    });
+    if (cleanPrize > 0) {
       tx.set(doc(collection(db, "transactions")), {
         userId: winnerUid,
         type: "TOURNAMENT_WIN",
         walletBucket: "WINNING",
-        amount: prizeAmount,
+        amount: cleanPrize,
         tdsAmount: 0,
-        netAmount: prizeAmount,
+        netAmount: cleanPrize,
         referenceId: tournamentId.slice(0, 24),
-        description: `Prize won in ${tourneySnap.get("title") || "Match"} (${ign})`,
+        description: `${posTag}Prize won in ${tourneySnap.get("title") || "Match"} (${ign}, ${cleanKills} kills)`.slice(0, 250),
         status: "COMPLETED",
         createdAt: serverTimestamp()
       });
@@ -749,25 +858,57 @@ export async function distributeTournamentPrize(
       adminEmail,
       action: "PRIZE_DISTRIBUTED",
       targetUserId: winnerUid,
-      details: `Credited INR ${Math.round(prizeAmount)} to ${ign} (${kills} kills)`,
+      details: `${posTag}Credited INR ${Math.round(cleanPrize)} to ${ign} (${cleanKills} kills)`.slice(0, 500),
       createdAt: serverTimestamp()
     });
   });
+}
+
+export async function adminResetUserAvatar(targetUserId: string) {
+  requireAdminAuth();
+  await updateDoc(doc(db, "users", targetUserId), {
+    avatarUrl: "",
+    updatedAt: serverTimestamp()
+  });
+  const lbRef = doc(db, "leaderboard", targetUserId);
+  const lbSnap = await getDoc(lbRef);
+  if (lbSnap.exists()) {
+    await updateDoc(lbRef, {
+      avatarUrl: "",
+      updatedAt: serverTimestamp()
+    });
+  }
+  await writeAuditLog("USER_AVATAR_RESET", targetUserId, `Reset avatar for ${targetUserId}`);
 }
 
 // --- User Management via Admin Cloud Function (Block/Unblock, Password, Balances, Bonus, Delete) ---
 
 export async function adminBlockUser(targetUserId: string, ban: boolean) {
   requireAdminAuth();
-  const fn = httpsCallable(functions, "adminManageUser");
-  await fn({ action: ban ? "BLOCK" : "UNBLOCK", targetUserId });
+  try {
+    const fn = httpsCallable(functions, "adminManageUser");
+    await fn({ action: ban ? "BLOCK" : "UNBLOCK", targetUserId });
+    return;
+  } catch {
+    // Fallback to direct Admin Firestore update
+  }
+  const next = ban ? "BANNED" : "ACTIVE";
+  await updateDoc(doc(db, "users", targetUserId), {
+    accountStatus: next,
+    updatedAt: serverTimestamp()
+  });
+  await writeAuditLog(ban ? "USER_BANNED" : "USER_UNBANNED", targetUserId, `Set accountStatus -> ${next}`);
 }
 
 export async function adminChangeUserPassword(targetUserId: string, newPassword: string) {
   requireAdminAuth();
   if (newPassword.length < 8) throw new Error("New password must be at least 8 characters.");
-  const fn = httpsCallable(functions, "adminManageUser");
-  await fn({ action: "UPDATE_PASSWORD", targetUserId, newPassword });
+  try {
+    const fn = httpsCallable(functions, "adminManageUser");
+    await fn({ action: "UPDATE_PASSWORD", targetUserId, newPassword });
+  } catch {
+    throw new Error("Deploy Cloud Functions (firebase deploy --only functions) to change user passwords.");
+  }
 }
 
 export async function adminSetUserBalances(
@@ -777,34 +918,123 @@ export async function adminSetUserBalances(
   bonusBalance: number,
   reason: string
 ) {
-  requireAdminAuth();
-  const fn = httpsCallable(functions, "adminManageUser");
-  await fn({
-    action: "SET_BALANCES",
-    targetUserId,
-    depositBalance: Math.max(0, depositBalance),
-    winningBalance: Math.max(0, winningBalance),
-    bonusBalance: Math.max(0, bonusBalance),
-    reason: reason.trim() || "Admin balance update"
+  const { uid: adminUid, email: adminEmail } = requireAdminAuth();
+  const dep = Math.max(0, depositBalance);
+  const win = Math.max(0, winningBalance);
+  const bon = Math.max(0, bonusBalance);
+  const cleanReason = reason.trim() || "Admin balance update";
+  try {
+    const fn = httpsCallable(functions, "adminManageUser");
+    await fn({
+      action: "SET_BALANCES",
+      targetUserId,
+      depositBalance: dep,
+      winningBalance: win,
+      bonusBalance: bon,
+      reason: cleanReason
+    });
+    return;
+  } catch {
+    // Fallback to direct Admin Firestore transaction
+  }
+  const userRef = doc(db, "users", targetUserId);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(userRef);
+    if (!snap.exists()) throw new Error("User not found.");
+    tx.update(userRef, {
+      depositBalance: dep,
+      winningBalance: win,
+      bonusBalance: bon,
+      updatedAt: serverTimestamp()
+    });
+    tx.set(doc(collection(db, "transactions")), {
+      userId: targetUserId,
+      type: "ADMIN_ADJUSTMENT",
+      walletBucket: "DEPOSIT",
+      amount: dep + win + bon,
+      tdsAmount: 0,
+      netAmount: dep + win + bon,
+      referenceId: `BAL-${Date.now().toString().slice(-6)}`,
+      description: `${cleanReason} (Dep INR ${Math.round(dep)}, Win INR ${Math.round(win)}, Bon INR ${Math.round(bon)})`.slice(0, 250),
+      status: "COMPLETED",
+      createdAt: serverTimestamp()
+    });
+    tx.set(doc(collection(db, "audit_logs")), {
+      adminId: adminUid,
+      adminEmail,
+      action: "USER_BALANCES_SET",
+      targetUserId,
+      details: `Set Dep=${Math.round(dep)}, Win=${Math.round(win)}, Bon=${Math.round(bon)} | ${cleanReason}`.slice(0, 500),
+      createdAt: serverTimestamp()
+    });
   });
 }
 
 export async function adminGrantBonus(targetUserId: string, bonusAmount: number, reason: string) {
-  requireAdminAuth();
+  const { uid: adminUid, email: adminEmail } = requireAdminAuth();
   if (bonusAmount <= 0) throw new Error("Bonus amount must be greater than 0.");
-  const fn = httpsCallable(functions, "adminManageUser");
-  await fn({
-    action: "CREDIT_BONUS",
-    targetUserId,
-    bonusAmount,
-    reason: reason.trim() || "Special Admin Bonus Cash"
+  const cleanReason = reason.trim() || "Special Admin Bonus Cash";
+  try {
+    const fn = httpsCallable(functions, "adminManageUser");
+    await fn({
+      action: "CREDIT_BONUS",
+      targetUserId,
+      bonusAmount,
+      reason: cleanReason
+    });
+    return;
+  } catch {
+    // Fallback to direct Admin Firestore transaction
+  }
+  const userRef = doc(db, "users", targetUserId);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(userRef);
+    if (!snap.exists()) throw new Error("User not found.");
+    const curBonus = Number(snap.get("bonusBalance") || 0);
+    tx.update(userRef, {
+      bonusBalance: curBonus + bonusAmount,
+      updatedAt: serverTimestamp()
+    });
+    tx.set(doc(collection(db, "transactions")), {
+      userId: targetUserId,
+      type: "ADMIN_BONUS",
+      walletBucket: "BONUS",
+      amount: bonusAmount,
+      tdsAmount: 0,
+      netAmount: bonusAmount,
+      referenceId: `BON-${Date.now().toString().slice(-6)}`,
+      description: cleanReason.slice(0, 250),
+      status: "COMPLETED",
+      createdAt: serverTimestamp()
+    });
+    tx.set(doc(collection(db, "audit_logs")), {
+      adminId: adminUid,
+      adminEmail,
+      action: "ADMIN_BONUS_CREDITED",
+      targetUserId,
+      details: `Credited INR ${Math.round(bonusAmount)} bonus | ${cleanReason}`.slice(0, 500),
+      createdAt: serverTimestamp()
+    });
   });
 }
 
 export async function adminDeleteUser(targetUserId: string) {
   requireAdminAuth();
-  const fn = httpsCallable(functions, "adminManageUser");
-  await fn({ action: "DELETE_USER", targetUserId });
+  try {
+    const fn = httpsCallable(functions, "adminManageUser");
+    await fn({ action: "DELETE_USER", targetUserId });
+    return;
+  } catch {
+    // Fallback to direct Admin Firestore deletion
+  }
+  const userRef = doc(db, "users", targetUserId);
+  const snap = await getDoc(userRef);
+  const refCode = snap.exists() ? String(snap.get("referralCode") || "") : "";
+  await deleteDoc(userRef);
+  if (refCode) {
+    await deleteDoc(doc(db, "referral_codes", refCode)).catch(() => {});
+  }
+  await writeAuditLog("USER_DELETED", targetUserId, `Deleted Firestore profile for ${targetUserId}`);
 }
 
 // --- Banners & Announcements ---

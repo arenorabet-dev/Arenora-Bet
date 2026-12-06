@@ -17,7 +17,10 @@ android {
     minSdk = 24
     targetSdk = 36
     versionCode = 1
-    versionName = "1.0"
+    versionName = "1.0.0"
+
+    buildConfigField("String", "PWA_LIVE_URL", "\"https://arenora.netlify.app\"")
+    buildConfigField("boolean", "ENABLE_TWA_MODE", "false")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -111,6 +114,11 @@ dependencies {
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
   implementation(libs.firebase.functions)
+  implementation(libs.firebase.messaging)
+  implementation(libs.androidx.browser)
+  implementation(libs.androidx.webkit)
+  implementation(libs.androidx.swiperefreshlayout)
+  implementation(libs.androidx.fragment)
   // implementation(libs.androidx.credentials)
   // implementation(libs.androidx.credentials.play.services)
   // implementation(libs.googleid)

@@ -20,6 +20,7 @@ import {
   X
 } from "lucide-react";
 import { auth, db } from "./firebase";
+import { syncLiveGameRounds } from "./services/adminFirestore";
 import { InstallPwaBanner } from "./components/InstallPwaBanner";
 import { OverviewTab } from "./tabs/OverviewTab";
 import { PaymentsTab } from "./tabs/PaymentsTab";
@@ -102,68 +103,107 @@ export default function App() {
 
   useEffect(() => {
     if (!isAdmin) return;
+    const onErr = (label: string) => (err: Error) => {
+      notify(`${label}: ${err.message}`, true);
+    };
+    syncLiveGameRounds().catch(() => {});
     const unsubs = [
-      onSnapshot(doc(db, "app_config", "payments"), (s) => {
-        setAppConfig(s.exists() ? ({ id: s.id, ...s.data() } as AppConfig) : null);
-      }),
-      onSnapshot(query(collection(db, "announcements"), orderBy("createdAt", "desc")), (s) =>
-        setAnnouncements(s.docs.map((d) => ({ id: d.id, ...d.data() } as Announcement)))
+      onSnapshot(
+        doc(db, "app_config", "payments"),
+        (s) => {
+          setAppConfig(s.exists() ? ({ id: s.id, ...s.data() } as AppConfig) : null);
+        },
+        onErr("Config")
       ),
-      onSnapshot(collection(db, "promo_codes"), (s) =>
-        setPromoCodes(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() } as PromoCode))
-            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
-        )
+      onSnapshot(
+        query(collection(db, "announcements"), orderBy("createdAt", "desc")),
+        (s) => setAnnouncements(s.docs.map((d) => ({ id: d.id, ...d.data() } as Announcement))),
+        onErr("Announcements")
       ),
-      onSnapshot(collection(db, "deposits"), (s) =>
-        setDeposits(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() } as DepositRequest))
-            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
-        )
+      onSnapshot(
+        collection(db, "promo_codes"),
+        (s) =>
+          setPromoCodes(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() } as PromoCode))
+              .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+          ),
+        onErr("Promo codes")
       ),
-      onSnapshot(collection(db, "withdrawals"), (s) =>
-        setWithdrawals(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() } as WithdrawalRequest))
-            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
-        )
+      onSnapshot(
+        collection(db, "deposits"),
+        (s) =>
+          setDeposits(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() } as DepositRequest))
+              .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+          ),
+        onErr("Deposits")
       ),
-      onSnapshot(query(collection(db, "tournaments"), orderBy("createdAt", "desc")), (s) =>
-        setTournaments(s.docs.map((d) => ({ id: d.id, ...d.data() } as Tournament)))
+      onSnapshot(
+        collection(db, "withdrawals"),
+        (s) =>
+          setWithdrawals(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() } as WithdrawalRequest))
+              .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+          ),
+        onErr("Withdrawals")
       ),
-      onSnapshot(collection(db, "tournament_registrations"), (s) =>
-        setRegistrations(s.docs.map((d) => ({ id: d.id, ...d.data() } as TournamentRegistration)))
+      onSnapshot(
+        query(collection(db, "tournaments"), orderBy("createdAt", "desc")),
+        (s) => setTournaments(s.docs.map((d) => ({ id: d.id, ...d.data() } as Tournament))),
+        onErr("Tournaments")
       ),
-      onSnapshot(query(collection(db, "game_rounds"), orderBy("createdAt", "desc")), (s) =>
-        setRounds(s.docs.map((d) => ({ id: d.id, ...d.data() } as GameRound)))
+      onSnapshot(
+        collection(db, "tournament_registrations"),
+        (s) => setRegistrations(s.docs.map((d) => ({ id: d.id, ...d.data() } as TournamentRegistration))),
+        onErr("Registrations")
       ),
-      onSnapshot(collection(db, "game_entries"), (s) =>
-        setEntries(s.docs.map((d) => ({ id: d.id, ...d.data() } as GameEntry)))
+      onSnapshot(
+        query(collection(db, "game_rounds"), orderBy("createdAt", "desc")),
+        (s) => setRounds(s.docs.map((d) => ({ id: d.id, ...d.data() } as GameRound))),
+        onErr("Game rounds")
       ),
-      onSnapshot(collection(db, "users"), (s) =>
-        setUsers(s.docs.map((d) => ({ id: d.id, ...d.data() } as UserProfile)))
+      onSnapshot(
+        collection(db, "game_entries"),
+        (s) => setEntries(s.docs.map((d) => ({ id: d.id, ...d.data() } as GameEntry))),
+        onErr("Game entries")
       ),
-      onSnapshot(doc(db, "referralSettings", "config"), (s) =>
-        setRefSettings(s.exists() ? (s.data() as ReferralSettings) : null)
+      onSnapshot(
+        collection(db, "users"),
+        (s) => setUsers(s.docs.map((d) => ({ id: d.id, ...d.data() } as UserProfile))),
+        onErr("Users")
       ),
-      onSnapshot(collection(db, "referrals"), (s) =>
-        setReferrals(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() } as ReferralRecord))
-            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
-        )
+      onSnapshot(
+        doc(db, "referralSettings", "config"),
+        (s) => setRefSettings(s.exists() ? (s.data() as ReferralSettings) : null),
+        onErr("Referral settings")
       ),
-      onSnapshot(collection(db, "support_tickets"), (s) =>
-        setTickets(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() } as SupportTicket))
-            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
-        )
+      onSnapshot(
+        collection(db, "referrals"),
+        (s) =>
+          setReferrals(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() } as ReferralRecord))
+              .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+          ),
+        onErr("Referrals")
       ),
-      onSnapshot(query(collection(db, "audit_logs"), orderBy("createdAt", "desc"), limit(100)), (s) =>
-        setLogs(s.docs.map((d) => ({ id: d.id, ...d.data() } as AuditLog)))
+      onSnapshot(
+        collection(db, "support_tickets"),
+        (s) =>
+          setTickets(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() } as SupportTicket))
+              .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+          ),
+        onErr("Support tickets")
+      ),
+      onSnapshot(
+        query(collection(db, "audit_logs"), orderBy("createdAt", "desc"), limit(100)),
+        (s) => setLogs(s.docs.map((d) => ({ id: d.id, ...d.data() } as AuditLog))),
+        onErr("Audit logs")
       )
     ];
     return () => unsubs.forEach((u) => u());
@@ -194,12 +234,19 @@ export default function App() {
       <div className="min-h-screen bg-obsidian px-4 py-8 safe-top safe-bottom flex flex-col items-center justify-center">
         <div className="w-full max-w-md space-y-4">
           <InstallPwaBanner />
-          <div className="rounded-3xl border border-amber-500/35 bg-slatecard p-6 shadow-2xl space-y-5">
+          <div className="rounded-3xl border border-[#7C83FF]/35 bg-slatecard p-6 shadow-2xl space-y-5">
             <div className="flex items-center gap-3">
-              <img src="/icons/icon-192.png" alt="Arenora Bet Logo" className="h-14 w-14 rounded-2xl border border-amber-500/40" />
+              <img
+                src="/logo.webp"
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).src = "/logo.png";
+                }}
+                alt="Arenora Bet Logo"
+                className="h-14 w-14 rounded-2xl border border-[#7C83FF]/40 bg-obsidian-deep p-1 object-contain"
+              />
               <div>
-                <h1 className="text-xl font-extrabold tracking-tight text-white">Arenora Bet Admin</h1>
-                <p className="text-xs text-amber-300">Operations, Live Pools &amp; Crypto/UPI Console</p>
+                <h1 className="font-display text-xl font-extrabold tracking-tight text-white">Arenora Bet Admin</h1>
+                <p className="text-xs text-[#FFC933]">Operations, Live Pools &amp; Arena Console</p>
               </div>
             </div>
 
@@ -281,15 +328,22 @@ export default function App() {
   const SidebarContent = (
     <div className="flex h-full flex-col justify-between p-4">
       <div className="space-y-4">
-        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-800">
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5">
-            <img src="/icons/icon-192.png" alt="Arenora" className="h-9 w-9 rounded-xl border border-amber-500/40" />
+            <img
+              src="/logo.webp"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = "/logo.png";
+              }}
+              alt="Arenora"
+              className="h-9 w-9 rounded-xl border border-[#7C83FF]/40 bg-obsidian-deep p-0.5 object-contain"
+            />
             <div>
-              <div className="flex items-center gap-1 font-extrabold text-white text-sm">
+              <div className="flex items-center gap-1 font-display font-extrabold text-white text-sm">
                 <span>Arenora Admin</span>
-                <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                <ShieldCheck className="h-4 w-4 text-[#22C55E]" />
               </div>
-              <div className="text-[11px] text-slate-400 truncate max-w-[155px]">{user.email}</div>
+              <div className="text-[11px] text-[#8F8CB8] truncate max-w-[155px]">{user.email}</div>
             </div>
           </div>
           <button
@@ -318,7 +372,7 @@ export default function App() {
                   }}
                   className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
                     section === item.id
-                      ? "bg-amber-500 text-slate-950"
+                      ? "bg-gradient-to-r from-[#7C83FF] to-[#A855F7] text-white shadow-lg"
                       : "text-slate-300 hover:bg-slate-elevated"
                   }`}
                 >

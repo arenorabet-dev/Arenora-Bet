@@ -6,9 +6,32 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <title>Arenora Bet — Real-Money Esports &amp; Arena</title>
-    <meta name="theme-color" content="#090d14" />
-    <meta name="description" content="Arenora Bet — Free Fire Custom Rooms, Big/Small 3-Min, Color Win &amp; Gali/Disawar with Real INR Wallet" />
+    <title>Arenora Bet — Esports &amp; Mini-Games Arena</title>
+    <meta name="theme-color" content="#0D0B24" />
+    <meta
+      name="description"
+      content="Arenora Bet — Esports Tournaments, Big/Small 3-Min, Color Win, Gali/Disawar &amp; Virtual Coin Rewards"
+    />
+
+    <!-- Fonts: Orbitron / Rajdhani (headings, numbers) & Poppins (body) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800;900&family=Poppins:wght@400;500;600;700&family=Rajdhani:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Dynamic PWA Manifest (switches to /admin-manifest.webmanifest on /admin) -->
+    <link id="app-manifest" rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      (function () {
+        if (window.location.pathname.indexOf("/admin") === 0) {
+          var m = document.getElementById("app-manifest");
+          if (m) m.setAttribute("href", "/admin-manifest.webmanifest");
+          document.title = "Arenora Admin — Arena Control";
+        }
+      })();
+    </script>
 
     <!-- iOS Safari / Apple Home Screen Web App Support -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -16,9 +39,9 @@
     <meta name="apple-mobile-web-app-title" content="Arenora Bet" />
     <meta name="format-detection" content="telephone=no" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="icon" type="image/png" href="/logo.png" />
   </head>
-  <body class="bg-obsidian text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200">
+  <body class="bg-[#0D0B24] text-white antialiased selection:bg-[#7C83FF]/30 selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -19,6 +19,43 @@ export interface AppConfig {
   dailyBetLimit: number;
 }
 
+export interface GameFilterItem {
+  id: string;
+  name: string;
+  badge?: string;
+  active: boolean;
+}
+
+export interface MiniGameSetting {
+  enabled: boolean;
+  minCoins: number;
+  maxCoins: number;
+}
+
+export interface ArenaConfig {
+  id: string;
+  gameFilters: GameFilterItem[];
+  dailyRewardCoins: number;
+  spinEnabled: boolean;
+  quizEnabled: boolean;
+  miniGames?: {
+    bigSmall?: MiniGameSetting;
+    colorWin?: MiniGameSetting;
+    galiDisawar?: MiniGameSetting;
+    luckySpin?: MiniGameSetting;
+    booyahQuiz?: MiniGameSetting;
+  };
+  updatedAt?: Timestamp | null;
+}
+
+export const DEFAULT_GAME_FILTERS: GameFilterItem[] = [
+  { id: "free_fire", name: "Free Fire", badge: "FF", active: true },
+  { id: "bgmi", name: "BGMI", badge: "BG", active: true },
+  { id: "cod_mobile", name: "COD Mobile", badge: "COD", active: true },
+  { id: "ludo", name: "Ludo", badge: "LD", active: true },
+  { id: "quiz", name: "Quiz", badge: "QZ", active: true }
+];
+
 export interface Announcement {
   id: string;
   title: string;
@@ -45,9 +82,11 @@ export interface PromoCode {
 export interface UserProfile {
   id: string;
   userId: string;
+  publicId?: string;
   name: string;
   email: string;
   phone: string;
+  avatarUrl?: string;
   role: string;
   accountStatus: string;
   kycStatus: string;
@@ -57,12 +96,55 @@ export interface UserProfile {
   savedUpiId?: string;
   savedBankAccount?: string;
   savedBankIfsc?: string;
+  ffIgn?: string;
+  ffUid?: string;
+  xp?: number;
+  matchesPlayed?: number;
+  matchesWon?: number;
+  totalKills?: number;
+  coinsWon?: number;
+  weeklyWinnings?: number;
+  weeklyKills?: number;
+  weekKey?: string;
+  favoriteTournaments?: string[];
   referralCode: string;
   referredBy?: string;
   referralRewarded: boolean;
   ageAndStateDeclared: boolean;
   tcAccepted: boolean;
   createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface RewardClaim {
+  userId: string;
+  lastClaimType: "DAILY" | "SPIN" | "QUIZ" | "PROMO";
+  lastCoins: number;
+  lastClaimedAt?: Timestamp | null;
+  streak: number;
+  lastDailyAt?: Timestamp | null;
+  lastSpinAt?: Timestamp | null;
+  lastQuizAt?: Timestamp | null;
+  lastPromoCode?: string;
+}
+
+export interface LeaderboardEntry {
+  id: string;
+  userId: string;
+  publicId?: string;
+  name: string;
+  avatarUrl?: string;
+  ign?: string;
+  ffUid?: string;
+  xp: number;
+  level: number;
+  matchesPlayed: number;
+  matchesWon: number;
+  totalKills?: number;
+  coinsWon: number;
+  weeklyWinnings?: number;
+  weeklyKills?: number;
+  weekKey?: string;
   updatedAt?: Timestamp | null;
 }
 
@@ -76,6 +158,7 @@ export interface DepositRequest {
   cryptoAmount?: string;
   utrNumber: string;
   upiIdUsed: string;
+  screenshotBase64?: string;
   promoCode?: string;
   promoBonusAmount?: number;
   status: string;
@@ -119,9 +202,12 @@ export interface WalletTransaction {
 export interface Tournament {
   id: string;
   title: string;
+  gameName?: string;
   mode: "SOLO" | "DUO" | "SQUAD";
   mapName: string;
   bannerImageBase64?: string;
+  rules?: string;
+  prizeTable?: string;
   entryFee: number;
   prizePool: number;
   perKillReward: number;
@@ -133,6 +219,7 @@ export interface Tournament {
   roomPassword: string;
   roomReleased: boolean;
   resultSummary: string;
+  createdAt?: Timestamp | null;
 }
 
 export interface TournamentRegistration {
@@ -143,8 +230,10 @@ export interface TournamentRegistration {
   ign: string;
   uid: string;
   entryFeePaid: number;
+  position?: number;
   kills: number;
   prizeWon: number;
+  createdAt?: Timestamp | null;
 }
 
 export interface GameRound {
@@ -212,6 +301,11 @@ export function formatInr(amount: number, showDecimals = false): string {
   }).format(safe);
 }
 
+/** Alias kept for any legacy callers while displaying Real INR (₹) */
+export function formatCoins(amount: number): string {
+  return formatInr(amount, false);
+}
+
 export function formatTs(ts?: Timestamp | null): string {
   if (!ts) return "Just now";
   try {
@@ -224,4 +318,13 @@ export function formatTs(ts?: Timestamp | null): string {
   } catch {
     return "—";
   }
+}
+
+export function getUserLevel(xp = 0): { level: number; currentXp: number; nextLevelXp: number; progressPct: number } {
+  const safeXp = Math.max(0, Math.floor(xp));
+  const level = Math.floor(safeXp / 250) + 1;
+  const currentXp = safeXp % 250;
+  const nextLevelXp = 250;
+  const progressPct = Math.min(100, Math.round((currentXp / nextLevelXp) * 100));
+  return { level, currentXp, nextLevelXp, progressPct };
 }

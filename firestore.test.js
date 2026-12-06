@@ -104,7 +104,10 @@ test("Unauthenticated users cannot read or write protected collections", async (
   await assertFails(unauth.collection("app_config").doc("payments").get());
   await assertFails(unauth.collection("tournaments").get());
   await assertFails(unauth.collection("promo_codes").get());
-  await assertFails(unauth.collection("phone_index").doc("9876543210").get());
+  await assertFails(unauth.collection("phone_index").get());
+  await assertFails(unauth.collection("user_ids").get());
+  await assertSucceeds(unauth.collection("user_ids").doc("ARN482910").get());
+  await assertSucceeds(unauth.collection("phone_index").doc("9876543210").get());
 });
 
 test("Signed-in user works immediately without email verification and only arenorabet@gmail.com is admin", async () => {
@@ -312,12 +315,263 @@ test("Signed-in users can open Big/Small 3m, Color Prediction 3m & Gali/Disawar 
     })
   );
 
-  // Admin can settle
+  // Admin can settle (even with mixed-case email token)
+  const mixedCaseAdminDb = testEnv
+    .authenticatedContext("admin_mixed_uid", {
+      email: "ArenoraBet@gmail.com",
+      email_verified: false,
+    })
+    .firestore();
+
   await assertSucceeds(
-    adminDb.collection("game_rounds").doc("CP_20261129_100").update({
+    mixedCaseAdminDb.collection("game_rounds").doc("CP_20261129_100").update({
       status: "SETTLED",
       winningOutcome: "5",
       updatedAt: pastDate(200),
     })
   );
+
+  await assertSucceeds(
+    mixedCaseAdminDb.collection("game_rounds").doc("CP_20261129_101").set({
+      gameType: "COLOR_PREDICTION",
+      market: "CP_3M",
+      title: "Color Prediction 3-Min",
+      periodCode: "20261129040101",
+      status: "OPEN",
+      settlementMode: "AUTO",
+      payoutMultiplier: 2.0,
+      singleNumberMultiplier: 9.0,
+      winningOutcome: "",
+      minStake: 10,
+      maxStake: 10000,
+      endsAtMillis: Date.now() + 180000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    mixedCaseAdminDb.collection("audit_logs").doc("log_cp_1").set({
+      adminId: "admin_mixed_uid",
+      adminEmail: "ArenoraBet@gmail.com",
+      action: "GAME_ROUND_SETTLED",
+      targetUserId: "SYSTEM",
+      details: "Settled CP_20261129_100 -> 5",
+      createdAt: now,
+    })
+  );
 });
+
+test("Server-time gated Daily Reward, Lucky Spin, Booyah Quiz, Promo Claims, arena_config & leaderboard", async () => {
+  const resolveOpts = { paths: [__dirname, "/usr/local/lib/node_modules/@firebase/rules-unit-testing/node_modules"] };
+  const compat = require(require.resolve("firebase/compat/app", resolveOpts));
+  require(require.resolve("firebase/compat/firestore", resolveOpts));
+  const serverTs = () => compat.default.firestore.FieldValue.serverTimestamp();
+  const aliceDb = signedInAlice();
+  const adminDb = adminContext().firestore();
+  const now = pastDate(2000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID))
+  );
+
+  // Unconditional self-credit must fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      bonusBalance: 200,
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Atomic Daily Reward batch (reward_claims + users bonusBalance + transactions) succeeds
+  const dailyBatch = aliceDb.batch();
+  dailyBatch.set(aliceDb.collection("reward_claims").doc(ALICE_UID), {
+    userId: ALICE_UID,
+    lastClaimType: "DAILY",
+    lastCoins: 100,
+    lastClaimedAt: serverTs(),
+    lastDailyAt: serverTs(),
+    streak: 1,
+  });
+  dailyBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    bonusBalance: 100,
+    xp: 25,
+    coinsWon: 100,
+    updatedAt: serverTs(),
+  });
+  dailyBatch.set(aliceDb.collection("transactions").doc("tx_daily_1"), {
+    userId: ALICE_UID,
+    type: "DAILY_REWARD",
+    walletBucket: "BONUS",
+    amount: 100,
+    tdsAmount: 0,
+    netAmount: 100,
+    referenceId: "DAILY-1",
+    description: "Daily check-in reward",
+    status: "COMPLETED",
+    createdAt: serverTs(),
+  });
+  await assertSucceeds(dailyBatch.commit());
+
+  // Re-claiming daily reward within 20h must fail
+  const repeatBatch = aliceDb.batch();
+  repeatBatch.update(aliceDb.collection("reward_claims").doc(ALICE_UID), {
+    userId: ALICE_UID,
+    lastClaimType: "DAILY",
+    lastCoins: 100,
+    lastClaimedAt: serverTs(),
+    lastDailyAt: serverTs(),
+    streak: 2,
+  });
+  repeatBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    bonusBalance: 200,
+    xp: 50,
+    coinsWon: 200,
+    updatedAt: serverTs(),
+  });
+  await assertFails(repeatBatch.commit());
+
+  // Promo code creation by admin + atomic claim by Alice
+  await assertSucceeds(
+    adminDb.collection("promo_codes").doc("BOOST50").set({
+      code: "BOOST50",
+      description: "50 bonus coins",
+      bonusType: "FLAT",
+      bonusValue: 50,
+      minDeposit: 0,
+      maxBonus: 50,
+      maxUses: 10,
+      usedCount: 0,
+      active: true,
+      createdAt: now,
+    })
+  );
+  const promoBatch = aliceDb.batch();
+  promoBatch.set(aliceDb.collection("promo_claims").doc(`BOOST50_${ALICE_UID}`), {
+    userId: ALICE_UID,
+    code: "BOOST50",
+    bonusCoins: 50,
+    claimedAt: serverTs(),
+  });
+  promoBatch.update(aliceDb.collection("reward_claims").doc(ALICE_UID), {
+    userId: ALICE_UID,
+    lastClaimType: "PROMO",
+    lastCoins: 50,
+    lastClaimedAt: serverTs(),
+    lastPromoCode: "BOOST50",
+    streak: 1,
+  });
+  promoBatch.update(aliceDb.collection("promo_codes").doc("BOOST50"), {
+    usedCount: 1,
+  });
+  promoBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    bonusBalance: 150,
+    xp: 40,
+    coinsWon: 150,
+    updatedAt: serverTs(),
+  });
+  await assertSucceeds(promoBatch.commit());
+
+  // Admin writes arena_config; Alice can read but not write
+  await assertSucceeds(
+    adminDb.collection("arena_config").doc("arena").set({
+      gameFilters: [{ id: "free_fire", name: "Free Fire", active: true }],
+      dailyRewardCoins: 100,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("arena_config").doc("arena").get());
+  await assertFails(
+    aliceDb.collection("arena_config").doc("arena").set({
+      dailyRewardCoins: 99999,
+    })
+  );
+
+  // Leaderboard entry creation/update for own UID
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      name: "Alice Gamer",
+      ign: "ALICE_FF",
+      xp: 40,
+      level: 1,
+      matchesPlayed: 2,
+      matchesWon: 1,
+      coinsWon: 150,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("leaderboard").get());
+
+  // Tournament with gameName, rules, prizeTable
+  await assertSucceeds(
+    adminDb.collection("tournaments").doc("ff_2").set({
+      title: "Booyah Clash Squad",
+      gameName: "Free Fire",
+      mode: "SQUAD",
+      mapName: "Purgatory",
+      rules: "No emulators. Room ID opens 10m before start.",
+      prizeTable: "1st: 500 | 2nd: 250",
+      entryFee: 50,
+      prizePool: 1000,
+      perKillReward: 15,
+      maxSlots: 12,
+      filledSlots: 0,
+      startTimeLabel: "Tonight 9:00 PM",
+      status: "UPCOMING",
+      roomId: "",
+      roomPassword: "",
+      roomReleased: false,
+      resultSummary: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Unique ARN user_ids lookup, immutable publicId, avatarUrl update & admin tournament stats", async () => {
+  const aliceDb = signedInAlice();
+  const adminDb = adminContext().firestore();
+  const now = pastDate(2000);
+
+  await assertSucceeds(
+    aliceDb.collection("user_ids").doc("ARN482910").set({
+      userId: ALICE_UID,
+      email: "alice@gmail.com",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("user_ids").doc("ARN482910").update({
+      email: "hack@gmail.com",
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(
+      validUserPayload(ALICE_UID, { publicId: "ARN482910", avatarUrl: "" })
+    )
+  );
+  // Avatar update succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      avatarUrl: "data:image/svg+xml;utf8,<svg/>",
+      updatedAt: pastDate(500),
+    })
+  );
+  // Changing publicId after creation must fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      publicId: "ARN999999",
+      updatedAt: pastDate(300),
+    })
+  );
+  // Admin can reset avatarUrl & update tournament registration with position
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      avatarUrl: "",
+      updatedAt: pastDate(200),
+    })
+  );
+});
+
+
