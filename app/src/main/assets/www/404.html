@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Arenora Bet</title>
+    <script>
+      (function () {
+        var l = window.location;
+        var pathParts = l.pathname.split("/").filter(Boolean);
+        // Preserve base path when deployed under GitHub Pages repo subpath or root
+        var targetPath = l.pathname + l.search + l.hash;
+        try {
+          sessionStorage.setItem("arenora_spa_redirect", targetPath);
+        } catch (e) {}
+        var base = "/";
+        if (pathParts.length > 0 && pathParts[0] !== "admin" && pathParts[0] !== "privacy" && pathParts[0] !== "terms" && pathParts[0] !== "tournament") {
+          base = "/" + pathParts[0] + "/";
+        }
+        l.replace(l.protocol + "//" + l.host + base);
+      })();
+    </script>
+  </head>
+  <body></body>
+</html>

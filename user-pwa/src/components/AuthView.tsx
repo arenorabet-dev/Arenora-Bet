@@ -27,7 +27,25 @@ export function AuthView({ notify }: Props) {
   const [tcAccepted, setTcAccepted] = useState(false);
   const [captchaVerified, setCaptchaVerified] = useState(false);
   const [captchaReset, setCaptchaReset] = useState(0);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [lockUntilMs, setLockUntilMs] = useState<number>(() => {
+    try {
+      return Number(window.localStorage.getItem("arenora_auth_lock_until") || 0);
+    } catch {
+      return 0;
+    }
+  });
+  const [nowMs, setNowMs] = useState(Date.now());
   const [busy, setBusy] = useState(false);
+
+  const rateLimitSec = Math.max(0, Math.ceil((lockUntilMs - nowMs) / 1000));
+  const isRateLimited = rateLimitSec > 0;
+
+  useEffect(() => {
+    if (!isRateLimited) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [isRateLimited]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -66,6 +84,10 @@ export function AuthView({ notify }: Props) {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (isRateLimited) {
+      notify(`Too many attempts. Wait ${rateLimitSec}s before trying again.`, true);
+      return;
+    }
     if (!captchaVerified) {
       notify("Complete the puzzle slider verification first.", true);
       return;
@@ -90,8 +112,24 @@ export function AuthView({ notify }: Props) {
         });
         notify("Welcome to Arenora Bet! Your unique ARN ID is ready.");
       }
+      setFailedAttempts(0);
     } catch (err) {
-      notify((err as Error).message, true);
+      const nextFails = failedAttempts + 1;
+      if (nextFails >= 5) {
+        const until = Date.now() + 60000;
+        setLockUntilMs(until);
+        setNowMs(Date.now());
+        setFailedAttempts(0);
+        try {
+          window.localStorage.setItem("arenora_auth_lock_until", String(until));
+        } catch {
+          // ignore
+        }
+        notify("Too many failed attempts. Please wait 60 seconds.", true);
+      } else {
+        setFailedAttempts(nextFails);
+        notify((err as Error).message, true);
+      }
       setCaptchaVerified(false);
       setCaptchaReset((c) => c + 1);
     } finally {
@@ -279,11 +317,23 @@ export function AuthView({ notify }: Props) {
               resetSignal={captchaReset}
             />
 
+            {isRateLimited && (
+              <div className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/15 px-3 py-2 text-center text-xs font-bold text-[#FCA5A5]">
+                Too many failed attempts. Retry in {rateLimitSec}s.
+              </div>
+            )}
+
             <button
-              disabled={busy || !captchaVerified}
+              disabled={busy || !captchaVerified || isRateLimited}
               className="touch-target w-full rounded-2xl bg-gradient-to-r from-[#7C83FF] to-[#A855F7] py-3 font-display text-sm font-extrabold text-white disabled:opacity-50 gaming-glow-btn"
             >
-              {busy ? "Please wait..." : mode === "LOGIN" ? "Sign In to Arena" : "Create Account & Enter"}
+              {busy
+                ? "Please wait..."
+                : isRateLimited
+                  ? `Locked (${rateLimitSec}s)`
+                  : mode === "LOGIN"
+                    ? "Sign In to Arena"
+                    : "Create Account & Enter"}
             </button>
 
             {mode === "LOGIN" && (

@@ -800,5 +800,107 @@ test("Tournament result declarations, notifications, masked public_activity & de
   );
 });
 
+test("Banned accounts are blocked from bets/deposits/withdrawals/tournaments but can file appeal tickets", async () => {
+  const aliceDb = signedInAlice();
+  const claimAdminDb = testEnv
+    .authenticatedContext("claim_admin_uid", { email: "ops@arenora.test", admin: true })
+    .firestore();
+  const now = pastDate(2000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).set(
+      validUserPayload(ALICE_UID, {
+        accountStatus: "BANNED",
+        banReason: "3x false claims",
+        depositBalance: 500,
+        winningBalance: 500,
+      })
+    );
+    await db.collection("game_rounds").doc("BS_BAN_1").set({
+      gameType: "BIG_SMALL",
+      market: "BS_3M",
+      title: "Big / Small 3-Min",
+      periodCode: "20261206030001",
+      status: "OPEN",
+      settlementMode: "AUTO",
+      payoutMultiplier: 1.95,
+      singleNumberMultiplier: 9.0,
+      winningOutcome: "",
+      minStake: 10,
+      maxStake: 10000,
+      endsAtMillis: Date.now() + 180000,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  // Custom claim admin=true succeeds
+  await assertSucceeds(claimAdminDb.collection("users").get());
+
+  // Banned user is blocked from bets, deposits, withdrawals
+  await assertFails(
+    aliceDb.collection("game_entries").doc("bet_banned_1").set({
+      userId: ALICE_UID,
+      roundId: "BS_BAN_1",
+      gameType: "BIG_SMALL",
+      selection: "BIG",
+      stake: 50,
+      potentialPayout: 97.5,
+      status: "OPEN",
+      payout: 0,
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("deposits").doc("dep_banned_1").set({
+      userId: ALICE_UID,
+      userName: "Alice Gamer",
+      amount: 200,
+      utrNumber: "412345678902",
+      upiIdUsed: "arenora@upi",
+      status: "PENDING",
+      adminRemark: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("withdrawals").doc("wd_banned_1").set({
+      userId: ALICE_UID,
+      userName: "Alice Gamer",
+      grossAmount: 200,
+      tdsAmount: 60,
+      netPayoutAmount: 140,
+      payoutMethod: "UPI",
+      upiId: "alice@okaxis",
+      bankAccount: "",
+      bankIfsc: "",
+      status: "PENDING",
+      payoutUtr: "",
+      adminRemark: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Banned user CAN submit a ban appeal ticket
+  await assertSucceeds(
+    aliceDb.collection("support_tickets").doc("appeal_banned_1").set({
+      userId: ALICE_UID,
+      userName: "Alice Gamer",
+      category: "APPEAL",
+      referenceId: ALICE_UID,
+      subject: "Ban Appeal",
+      message: "Please review my account restriction.",
+      status: "OPEN",
+      adminReply: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+
 
 

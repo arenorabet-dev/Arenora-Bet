@@ -1534,3 +1534,24 @@ export async function updateAdminCredentials(params: {
   }
   await writeAuditLog("ADMIN_CREDENTIALS_UPDATED", user.uid, "Updated admin credentials");
 }
+
+export async function loadUserTransactionsAdmin(userId: string) {
+  requireAdminAuth();
+  const snap = await getDocs(query(collection(db, "transactions"), where("userId", "==", userId)));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+export async function adminUpdateTransactionStatus(
+  txId: string,
+  userId: string,
+  status: "COMPLETED" | "REJECTED" | "REVOKED",
+  reason: string
+) {
+  requireAdminAuth();
+  await updateDoc(doc(db, "transactions", txId), { status });
+  await writeAuditLog(
+    "TX_STATUS_UPDATED",
+    userId,
+    `Updated transaction ${txId} -> ${status}: ${(reason || "Admin review").slice(0, 120)}`
+  );
+}

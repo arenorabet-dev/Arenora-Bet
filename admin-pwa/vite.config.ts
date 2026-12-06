@@ -2,12 +2,16 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
+const basePath = process.env.VITE_BASE_PATH || "/";
+
 export default defineConfig({
+  base: basePath,
   plugins: [
     react(),
     VitePWA({
       registerType: "prompt",
       includeAssets: [
+        "404.html",
         "logo.webp",
         "logo.png",
         "icons/apple-touch-icon.png",
@@ -19,8 +23,8 @@ export default defineConfig({
         name: "Arenora Bet Admin Console",
         short_name: "Arenora Admin",
         description: "Arenora Bet Esports & Mini-Games Arena Operations Console",
-        start_url: "/",
-        scope: "/",
+        start_url: basePath,
+        scope: basePath,
         display: "standalone",
         orientation: "portrait",
         theme_color: "#0D0B24",

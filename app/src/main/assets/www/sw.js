@@ -91,18 +91,21 @@ define(['./workbox-a78cd035'], (function (workbox) { 'use strict';
     "revision": "95ce2ec90d59e6ee3b6101e11a7594c6"
   }, {
     "url": "index.html",
-    "revision": "2923f66fe0b15e1596dc452d00cb9ac9"
+    "revision": "32c1b800b34781ace821cc603825e483"
   }, {
     "url": "admin-manifest.webmanifest",
     "revision": "db99120b9fb77ca038d3265ddd60c270"
   }, {
+    "url": "404.html",
+    "revision": "f3a79b03c14c9e18b3ba74dfe989ef92"
+  }, {
     "url": "assets/workbox-window.prod.es5-BBnX5xw4.js",
     "revision": null
   }, {
-    "url": "assets/index-CTg25TBt.css",
+    "url": "assets/index-v8e3KQm4.js",
     "revision": null
   }, {
-    "url": "assets/index-C91RBTYt.js",
+    "url": "assets/index-CTg25TBt.css",
     "revision": null
   }, {
     "url": "icons/maskable-512.png",
@@ -119,6 +122,9 @@ define(['./workbox-a78cd035'], (function (workbox) { 'use strict';
   }, {
     "url": "logo.png",
     "revision": "50f805dc313129b5724777e3860b2f83"
+  }, {
+    "url": "404.html",
+    "revision": "f3a79b03c14c9e18b3ba74dfe989ef92"
   }, {
     "url": "admin-manifest.webmanifest",
     "revision": "db99120b9fb77ca038d3265ddd60c270"

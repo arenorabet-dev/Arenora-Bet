@@ -1101,6 +1101,21 @@ export async function loadUserTransactionsAdmin(userId: string) {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
 
+export async function adminUpdateTransactionStatus(
+  txId: string,
+  userId: string,
+  status: "COMPLETED" | "REJECTED" | "REVOKED",
+  reason: string
+) {
+  requireAdminAuth();
+  await updateDoc(doc(db, "transactions", txId), { status });
+  await writeAuditLog(
+    "TX_STATUS_UPDATED",
+    userId,
+    `Updated transaction ${txId} -> ${status}: ${(reason || "Admin review").slice(0, 120)}`
+  );
+}
+
 export async function adminUnlockAndEditProfile(params: {
   targetUserId: string;
   profileLocked: boolean;

@@ -132,6 +132,20 @@ export interface WithdrawalRequest {
   createdAt?: Timestamp | null;
 }
 
+export interface WalletTransaction {
+  id: string;
+  userId: string;
+  type: string;
+  walletBucket: string;
+  amount: number;
+  tdsAmount: number;
+  netAmount: number;
+  referenceId: string;
+  description: string;
+  status: string;
+  createdAt?: Timestamp | null;
+}
+
 export interface Tournament {
   id: string;
   title: string;

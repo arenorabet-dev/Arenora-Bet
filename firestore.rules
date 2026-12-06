@@ -33,16 +33,25 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() &&
-        'email' in request.auth.token &&
+      return isSignedIn() && (
+        request.auth.token.get('admin', false) == true ||
         (
-          request.auth.token.email.lower() == 'arenorabet@gmail.com' ||
+          'email' in request.auth.token &&
           (
-            exists(/databases/$(database)/documents/admins/primary) &&
-            'email' in get(/databases/$(database)/documents/admins/primary).data &&
-            get(/databases/$(database)/documents/admins/primary).data.email.lower() == request.auth.token.email.lower()
+            request.auth.token.email.lower() == 'arenorabet@gmail.com' ||
+            (
+              exists(/databases/$(database)/documents/admins/primary) &&
+              'email' in get(/databases/$(database)/documents/admins/primary).data &&
+              get(/databases/$(database)/documents/admins/primary).data.email.lower() == request.auth.token.email.lower()
+            )
           )
-        );
+        )
+      );
+    }
+
+    function isNotBanned() {
+      return !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus != 'BANNED';
     }
 
     // --- Validation Helpers ---
@@ -677,6 +686,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt && (
           isAdmin() || (
             isVerifiedUser() &&
+            isNotBanned() &&
             existing().status == 'UPCOMING' &&
             incoming().filledSlots == existing().filledSlots + 1 &&
             incoming().diff(existing()).affectedKeys().hasOnly(['filledSlots', 'updatedAt'])
@@ -687,7 +697,7 @@ service cloud.firestore {
 
     match /tournament_registrations/{regId} {
       allow get, list: if isVerifiedUser() || isAdmin();
-      allow create: if isValidId(regId) && isVerifiedUser() && isValidRegistration(incoming()) &&
+      allow create: if isValidId(regId) && isVerifiedUser() && isNotBanned() && isValidRegistration(incoming()) &&
         incoming().userId == request.auth.uid &&
         regId == incoming().tournamentId + '_' + request.auth.uid &&
         incoming().kills == 0 && incoming().prizeWon == 0 &&
@@ -696,6 +706,7 @@ service cloud.firestore {
       allow update: if isValidId(regId) && isValidRegistration(incoming()) && incoming().createdAt == existing().createdAt && (
         isAdmin() || (
           isVerifiedUser() &&
+          isNotBanned() &&
           isOwner(existing().userId) &&
           existing().get('declaredResult', 'NONE') == 'NONE' &&
           incoming().declaredResult in ['WIN', 'LOSS'] &&
@@ -710,7 +721,7 @@ service cloud.firestore {
 
     match /deposits/{depositId} {
       allow get, list: if (isVerifiedUser() || isAdmin()) && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(depositId) && isVerifiedUser() && isValidDeposit(incoming()) &&
+      allow create: if isValidId(depositId) && isVerifiedUser() && isNotBanned() && isValidDeposit(incoming()) &&
         incoming().userId == request.auth.uid &&
         incoming().status == 'PENDING' &&
         incoming().adminRemark == '';
@@ -724,7 +735,7 @@ service cloud.firestore {
     // Withdrawals no longer require KYC
     match /withdrawals/{withdrawalId} {
       allow get, list: if (isVerifiedUser() || isAdmin()) && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(withdrawalId) && isVerifiedUser() && isValidWithdrawal(incoming()) &&
+      allow create: if isValidId(withdrawalId) && isVerifiedUser() && isNotBanned() && isValidWithdrawal(incoming()) &&
         incoming().userId == request.auth.uid &&
         incoming().status == 'PENDING' &&
         incoming().payoutUtr == '';
@@ -755,6 +766,7 @@ service cloud.firestore {
       allow create: if isValidId(roundId) && isValidGameRound(incoming()) && (
         isAdmin() || (
           isVerifiedUser() &&
+          isNotBanned() &&
           roundId.matches('^(BS|CP|GALI|DISAWAR)_[A-Za-z0-9_\\-]+$') &&
           incoming().status == 'OPEN' &&
           incoming().winningOutcome == '' &&
@@ -774,7 +786,7 @@ service cloud.firestore {
 
     match /game_entries/{entryId} {
       allow get, list: if (isVerifiedUser() || isAdmin()) && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(entryId) && isVerifiedUser() && isValidGameEntry(incoming()) &&
+      allow create: if isValidId(entryId) && isVerifiedUser() && isNotBanned() && isValidGameEntry(incoming()) &&
         incoming().userId == request.auth.uid &&
         incoming().status == 'OPEN' &&
         incoming().payout == 0 &&

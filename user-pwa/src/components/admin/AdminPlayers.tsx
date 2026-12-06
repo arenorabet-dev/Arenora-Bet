@@ -8,6 +8,7 @@ import {
   adminResetUserAvatar,
   adminToggleBan,
   adminUnlockAndEditProfile,
+  adminUpdateTransactionStatus,
   loadUserTransactionsAdmin
 } from "./adminService";
 
@@ -29,6 +30,7 @@ export function AdminPlayers({ users, notify }: AdminPlayersProps) {
 
   const [historyTarget, setHistoryTarget] = useState<UserProfile | null>(null);
   const [historyTx, setHistoryTx] = useState<WalletTransaction[]>([]);
+  const [historyFilter, setHistoryFilter] = useState<"ALL" | "DEPOSIT" | "WITHDRAWAL" | "GAME">("ALL");
   const [avatarTarget, setAvatarTarget] = useState<UserProfile | null>(null);
 
   const [editTarget, setEditTarget] = useState<UserProfile | null>(null);
@@ -450,30 +452,98 @@ export function AdminPlayers({ users, notify }: AdminPlayersProps) {
       <Modal
         open={Boolean(historyTarget)}
         onClose={() => setHistoryTarget(null)}
-        title={`INR History: ${historyTarget?.name || ""}`}
+        title={`Payment History: ${historyTarget?.name || ""}`}
+        subtitle="Filter & manage wallet passbook entries"
       >
-        {historyTx.length === 0 ? (
-          <p className="text-xs text-[#8F8CB8]">No transactions found for this player.</p>
-        ) : (
-          <div className="space-y-2 max-h-80 overflow-y-auto">
-            {historyTx.slice(0, 30).map((tx) => (
-              <div
-                key={tx.id}
-                className="rounded-xl bg-[#15123A] px-3 py-2 flex items-center justify-between text-xs"
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { id: "ALL", label: "All" },
+                { id: "DEPOSIT", label: "Deposits" },
+                { id: "WITHDRAWAL", label: "Withdrawals" },
+                { id: "GAME", label: "Games & Tourneys" }
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setHistoryFilter(f.id)}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                  historyFilter === f.id ? "bg-[#7C83FF] text-white" : "bg-[#15123A] text-[#8F8CB8]"
+                }`}
               >
-                <div className="min-w-0 pr-2">
-                  <div className="font-semibold text-white truncate">{tx.description}</div>
-                  <div className="text-[10px] text-[#8F8CB8]">
-                    {tx.type} &bull; {formatTs(tx.createdAt)}
-                  </div>
-                </div>
-                <span className="font-numbers font-bold text-[#FFC933] shrink-0">
-                  {formatInr(tx.netAmount || tx.amount)}
-                </span>
-              </div>
+                {f.label}
+              </button>
             ))}
           </div>
-        )}
+
+          {historyTx.filter((tx) => {
+            if (historyFilter === "ALL") return true;
+            if (historyFilter === "DEPOSIT") return tx.type.includes("DEPOSIT") || tx.type.includes("PROMO") || tx.type.includes("BONUS");
+            if (historyFilter === "WITHDRAWAL") return tx.type.includes("WITHDRAWAL");
+            return tx.type.includes("GAME") || tx.type.includes("TOURNAMENT");
+          }).length === 0 ? (
+            <p className="text-xs text-[#8F8CB8]">No matching payment history entries.</p>
+          ) : (
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {historyTx
+                .filter((tx) => {
+                  if (historyFilter === "ALL") return true;
+                  if (historyFilter === "DEPOSIT") return tx.type.includes("DEPOSIT") || tx.type.includes("PROMO") || tx.type.includes("BONUS");
+                  if (historyFilter === "WITHDRAWAL") return tx.type.includes("WITHDRAWAL");
+                  return tx.type.includes("GAME") || tx.type.includes("TOURNAMENT");
+                })
+                .slice(0, 40)
+                .map((tx) => (
+                  <div
+                    key={tx.id}
+                    className="rounded-xl bg-[#15123A] px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0 pr-2">
+                      <div className="font-semibold text-white truncate">{tx.description}</div>
+                      <div className="text-[10px] text-[#8F8CB8]">
+                        {tx.type} &bull; {tx.status} &bull; {formatTs(tx.createdAt)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-numbers font-bold text-[#FFC933]">
+                        {formatInr(tx.netAmount || tx.amount)}
+                      </span>
+                      {historyTarget && tx.status !== "REVOKED" && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            try {
+                              await adminUpdateTransactionStatus(
+                                tx.id,
+                                historyTarget.userId,
+                                "REVOKED",
+                                "Cleared by admin in payment history"
+                              );
+                              setHistoryTx((prev) =>
+                                prev.map((item) => (item.id === tx.id ? { ...item, status: "REVOKED" } : item))
+                              );
+                              notify("Payment log marked REVOKED.");
+                            } catch (err) {
+                              notify((err as Error).message, true);
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                          className="rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/35 px-2 py-1 text-[10px] font-bold text-[#EF4444]"
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
       </Modal>
 
       {/* Profile Lock & Identity Edit Modal */}

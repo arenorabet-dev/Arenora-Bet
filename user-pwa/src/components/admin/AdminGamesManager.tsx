@@ -8,6 +8,7 @@ import {
   formatInr,
   formatTs
 } from "../../types";
+import { ensureLiveLobbiesAndSettle } from "../../services/playerFirestore";
 import {
   saveArenaConfig,
   setRoundSettlementMode,
@@ -49,6 +50,9 @@ export function AdminGamesManager({ arenaConfig, rounds, entries, notify }: Prop
   );
   const [manualOut, setManualOut] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [lastSyncedLabel, setLastSyncedLabel] = useState(() =>
+    new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+  );
 
   useEffect(() => {
     if (arenaConfig) {
@@ -60,6 +64,17 @@ export function AdminGamesManager({ arenaConfig, rounds, entries, notify }: Prop
       });
     }
   }, [arenaConfig]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      ensureLiveLobbiesAndSettle().catch(() => {});
+      triggerAutoSettleExpired().catch(() => {});
+      setLastSyncedLabel(
+        new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      );
+    }, 30000);
+    return () => window.clearInterval(id);
+  }, []);
 
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
@@ -231,7 +246,12 @@ export function AdminGamesManager({ arenaConfig, rounds, entries, notify }: Prop
         <div className="gaming-card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-display text-sm font-extrabold text-white">Live Mini-Game Pools</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display text-sm font-extrabold text-white">Live Mini-Game Pools</h3>
+                <span className="rounded-full bg-[#22C55E]/15 border border-[#22C55E]/30 px-2 py-0.5 text-[10px] font-bold text-[#22C55E]">
+                  Auto-Refresh 30s &bull; {lastSyncedLabel}
+                </span>
+              </div>
               <p className="text-xs text-[#8F8CB8]">
                 Inspect INR stakes per digit/color, toggle Auto/Manual mode, or settle expired rounds
               </p>

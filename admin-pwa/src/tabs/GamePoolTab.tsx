@@ -36,6 +36,9 @@ export function GamePoolTab({ gameType, rounds, allEntries, notify }: Props) {
   const [manualOutcomes, setManualOutcomes] = useState<Record<string, string>>({});
   const [historyDate, setHistoryDate] = useState("");
   const [historyQuery, setHistoryQuery] = useState("");
+  const [lastSyncedLabel, setLastSyncedLabel] = useState(() =>
+    new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+  );
 
   const [rMarket, setRMarket] = useState(
     gameType === "BIG_SMALL" ? "BS_3M" : gameType === "COLOR_PREDICTION" ? "CP_3M" : "GALI"
@@ -51,6 +54,17 @@ export function GamePoolTab({ gameType, rounds, allEntries, notify }: Props) {
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      syncLiveGameRounds().catch(() => {});
+      triggerAutoSettleExpired().catch(() => {});
+      setLastSyncedLabel(
+        new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      );
+    }, 30000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -120,7 +134,12 @@ export function GamePoolTab({ gameType, rounds, allEntries, notify }: Props) {
       <div className="rounded-2xl border border-sky-500/35 bg-slatecard p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold text-white">{sectionLabel}</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-white">{sectionLabel}</h2>
+              <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                Auto-Sync 30s &bull; {lastSyncedLabel}
+              </span>
+            </div>
             <p className="text-xs text-slate-400">
               {gameType === "NUMBER_DRAW"
                 ? "Inspect stakes per Jodi (00–99), settle manually or trigger Least-Payout Auto settle."

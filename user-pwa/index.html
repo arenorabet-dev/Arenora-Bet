@@ -25,6 +25,15 @@
     <link id="app-manifest" rel="manifest" href="/manifest.webmanifest" />
     <script>
       (function () {
+        try {
+          var redirect = sessionStorage.getItem("arenora_spa_redirect");
+          if (redirect) {
+            sessionStorage.removeItem("arenora_spa_redirect");
+            if (redirect !== window.location.pathname + window.location.search + window.location.hash) {
+              window.history.replaceState(null, "", redirect);
+            }
+          }
+        } catch (e) {}
         if (window.location.pathname.indexOf("/admin") === 0) {
           var m = document.getElementById("app-manifest");
           if (m) m.setAttribute("href", "/admin-manifest.webmanifest");

@@ -2,13 +2,17 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
+const basePath = process.env.VITE_BASE_PATH || "/";
+
 export default defineConfig({
+  base: basePath,
   plugins: [
     react(),
     VitePWA({
       registerType: "prompt",
       manifest: false,
       includeAssets: [
+        "404.html",
         "logo.webp",
         "logo.png",
         "offline.html",
@@ -22,7 +26,7 @@ export default defineConfig({
       ],
       workbox: {
         cleanupOutdatedCaches: true,
-        navigateFallback: "/index.html",
+        navigateFallback: `${basePath}index.html`,
         navigateFallbackDenylist: [/^\/api\//, /^\/\.well-known\//],
         globPatterns: ["**/*.{js,css,html,ico,webp,svg,webmanifest}", "icons/*.png", "logo.png"],
         runtimeCaching: [
