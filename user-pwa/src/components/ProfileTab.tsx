@@ -9,6 +9,7 @@ import {
   Gift,
   Lock,
   LogOut,
+  Mail,
   Save,
   Share2,
   ShieldCheck,
@@ -18,6 +19,7 @@ import {
 import { auth } from "../firebase";
 import { PlatformConfig, ReferralRecord, UserProfile, formatInr, getUserLevel } from "../types";
 import {
+  resendVerificationEmail,
   savePresetAvatar,
   updateGamingProfile,
   uploadAndSaveAvatar
@@ -47,7 +49,9 @@ export function ProfileTab({
   const [ffIgn, setFfIgn] = useState(profile.ffIgn || "");
   const [ffUid, setFfUid] = useState(profile.ffUid || "");
   const [busy, setBusy] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const emailVerified = Boolean(auth.currentUser?.emailVerified);
 
   const isLocked = Boolean(profile.profileLocked);
   const wrongClaims = profile.wrongClaims || 0;
@@ -163,6 +167,35 @@ export function ProfileTab({
             <LogOut className="h-3.5 w-3.5" /> Logout
           </button>
         </div>
+
+        {auth.currentUser && !emailVerified && (
+          <div className="rounded-xl border border-[#7C83FF]/40 bg-[#7C83FF]/10 px-3 py-2.5 text-xs text-white flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Mail className="h-4 w-4 text-[#7C83FF] shrink-0" />
+              <span className="text-[11px] text-[#E2E0FF]">
+                Email not verified yet. Check your Inbox/Spam or resend the link.
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={verifyBusy}
+              onClick={async () => {
+                setVerifyBusy(true);
+                try {
+                  await resendVerificationEmail();
+                  notify("Verification email sent! Check your Inbox and Spam folder.");
+                } catch (err) {
+                  notify((err as Error).message, true);
+                } finally {
+                  setVerifyBusy(false);
+                }
+              }}
+              className="rounded-lg bg-[#7C83FF] px-3 py-1.5 text-[11px] font-bold text-white shrink-0 disabled:opacity-50"
+            >
+              {verifyBusy ? "Sending..." : "Resend Email"}
+            </button>
+          </div>
+        )}
 
         {isLocked ? (
           <div className="rounded-xl border border-[#FFC933]/40 bg-[#FFC933]/10 px-3 py-2.5 text-xs text-[#FFC933] flex items-center gap-2">

@@ -1,0 +1,150 @@
+name: Build Android APK & AAB
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: "Optional override for Android versionCode (leave blank to use user-pwa/package.json)"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build Signed Release APK & AAB
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: "user-pwa/package-lock.json"
+
+      - name: Install user-pwa dependencies
+        working-directory: user-pwa
+        run: npm ci
+
+      - name: Build web production bundle
+        working-directory: user-pwa
+        run: npm run build
+
+      - name: Sync web assets with Capacitor Android
+        working-directory: user-pwa
+        run: npx cap sync android
+
+      - name: Inject google-services.json from GitHub Secret (if configured)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed -e 's/^[[:space:]]*//')"
+            if [[ "$TRIMMED" == \{* ]]; then
+              printf '%s\n' "$GOOGLE_SERVICES_JSON" > user-pwa/android/app/google-services.json
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\n\r ' | base64 --decode > user-pwa/android/app/google-services.json
+            fi
+            echo "Injected user-pwa/android/app/google-services.json"
+          else
+            echo "::notice::GOOGLE_SERVICES_JSON secret not set; building without native google-services.json (Web Firebase config in bundle still works)."
+          fi
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode Android release keystore from secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing one or more required signing secrets: KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > user-pwa/android/app/release-keystore.jks
+          if [ ! -s user-pwa/android/app/release-keystore.jks ]; then
+            echo "::error::Decoded keystore file is empty. Verify KEYSTORE_BASE64 secret."
+            exit 1
+          fi
+
+      - name: Build signed Release APK and Play Store AAB
+        working-directory: user-pwa/android
+        env:
+          KEYSTORE_PATH: release-keystore.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          APP_VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
+
+      - name: Verify APK signature & zipalign and stage release artifacts
+        run: |
+          mkdir -p release-artifacts
+          APK_PATH="user-pwa/android/app/build/outputs/apk/release/app-release.apk"
+          AAB_PATH="user-pwa/android/app/build/outputs/bundle/release/app-release.aab"
+
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Expected signed APK not found at $APK_PATH"
+            exit 1
+          fi
+          if [ ! -f "$AAB_PATH" ]; then
+            echo "::error::Expected signed AAB not found at $AAB_PATH"
+            exit 1
+          fi
+
+          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          echo "Using Android build-tools: $BUILD_TOOLS_DIR"
+          "$BUILD_TOOLS_DIR/zipalign" -c -v 4 "$APK_PATH"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK_PATH"
+
+          cp "$APK_PATH" release-artifacts/app-release.apk
+          cp "$AAB_PATH" release-artifacts/app-release.aab
+          ls -lh release-artifacts/
+
+      - name: Upload APK and AAB workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: arenora-bet-android-${{ github.ref_name }}
+          path: |
+            release-artifacts/app-release.apk
+            release-artifacts/app-release.aab
+          retention-days: 30
+
+      - name: Attach APK & AAB to GitHub Release (on v* tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-artifacts/app-release.apk
+            release-artifacts/app-release.aab
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+
+      - name: Cleanup sensitive signing & Firebase files
+        if: always()
+        run: |
+          rm -f user-pwa/android/app/release-keystore.jks
+          rm -f user-pwa/android/app/google-services.json

@@ -1470,20 +1470,16 @@ export async function adminUnlockAndEditProfile(params: {
 
 export async function savePlatformConfig(params: Omit<PlatformConfig, "id" | "updatedAt">) {
   requireAdminAuth();
-  await setDoc(
-    doc(db, "app_config", "platform"),
-    {
-      apkUrl: (params.apkUrl || "").trim().slice(0, 500),
-      apkVersion: (params.apkVersion || "").trim().slice(0, 40),
-      apkReleaseNotes: (params.apkReleaseNotes || "").trim().slice(0, 1000),
-      festivalTheme: (params.festivalTheme || "DEFAULT").trim().slice(0, 40),
-      festivalStartAt: (params.festivalStartAt || "").trim().slice(0, 40),
-      festivalEndAt: (params.festivalEndAt || "").trim().slice(0, 40),
-      festivalBannerText: (params.festivalBannerText || "").trim().slice(0, 200),
-      updatedAt: serverTimestamp()
-    },
-    { merge: true }
-  );
+  await setDoc(doc(db, "app_config", "platform"), {
+    apkUrl: (params.apkUrl || "").trim().slice(0, 500),
+    apkVersion: (params.apkVersion || "").trim().slice(0, 40),
+    apkReleaseNotes: (params.apkReleaseNotes || "").trim().slice(0, 1000),
+    festivalTheme: (params.festivalTheme || "DEFAULT").trim().slice(0, 40),
+    festivalStartAt: (params.festivalStartAt || "").trim().slice(0, 40),
+    festivalEndAt: (params.festivalEndAt || "").trim().slice(0, 40),
+    festivalBannerText: (params.festivalBannerText || "").trim().slice(0, 200),
+    updatedAt: serverTimestamp()
+  });
   await writeAuditLog(
     "PLATFORM_CONFIG_UPDATED",
     "SYSTEM",
@@ -1498,15 +1494,20 @@ export async function sendAdminNotification(params: {
   type?: string;
 }) {
   requireAdminAuth();
+  const cleanTitle = params.title.trim().slice(0, 120);
+  const cleanBody = params.body.trim().slice(0, 500);
+  if (cleanTitle.length < 2) throw new Error("Notification title must be at least 2 characters.");
+  if (cleanBody.length < 2) throw new Error("Notification message must be at least 2 characters.");
+
   await setDoc(doc(collection(db, "notifications")), {
-    userId: params.userId || "ALL",
-    title: params.title.trim().slice(0, 120),
-    body: params.body.trim().slice(0, 500),
-    type: (params.type || "ANNOUNCEMENT").slice(0, 40),
+    userId: (params.userId || "ALL").trim() || "ALL",
+    title: cleanTitle,
+    body: cleanBody,
+    type: (params.type || "ANNOUNCEMENT").trim().slice(0, 40),
     read: false,
     createdAt: serverTimestamp()
   });
-  await writeAuditLog("NOTIFICATION_SENT", params.userId || "ALL", params.title.trim().slice(0, 120));
+  await writeAuditLog("NOTIFICATION_SENT", params.userId || "ALL", cleanTitle);
 }
 
 export async function updateAdminCredentials(params: {
@@ -1528,6 +1529,7 @@ export async function updateAdminCredentials(params: {
     });
     setActiveAdminEmail(nextEmail);
     await updateEmail(user, nextEmail);
+    await user.getIdToken(true);
   }
   if (params.newPassword && params.newPassword.trim().length >= 8) {
     await updatePassword(user, params.newPassword.trim());

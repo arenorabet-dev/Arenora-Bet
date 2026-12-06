@@ -901,6 +901,306 @@ test("Banned accounts are blocked from bets/deposits/withdrawals/tournaments but
   );
 });
 
+test("Atomic signup + real-money betting on Color Win, Big/Small & Gali succeeds without 1000-expression errors", async () => {
+  const resolveOpts = { paths: [__dirname, "/usr/local/lib/node_modules/@firebase/rules-unit-testing/node_modules"] };
+  const compat = require(require.resolve("firebase/compat/app", resolveOpts));
+  require(require.resolve("firebase/compat/firestore", resolveOpts));
+  const serverTs = () => compat.default.firestore.FieldValue.serverTimestamp();
 
+  const aliceDb = signedInAlice();
+  const bobDb = signedInBob();
+  const adminDb = adminContext().firestore();
+  const now = pastDate(2000);
 
+  // 1. Atomic signup transaction (users + phone_index + user_ids + referral_codes + device_accounts + leaderboard)
+  const signupBatch = aliceDb.batch();
+  signupBatch.set(aliceDb.collection("device_accounts").doc("dev_aabbcc11"), {
+    accountCount: 1,
+    userIds: [ALICE_UID],
+    updatedAt: serverTs(),
+  });
+  signupBatch.set(aliceDb.collection("phone_index").doc("9876543210"), {
+    userId: ALICE_UID,
+    email: "alice@gmail.com",
+    createdAt: serverTs(),
+  });
+  signupBatch.set(aliceDb.collection("user_ids").doc("ARN112233"), {
+    userId: ALICE_UID,
+    email: "alice@gmail.com",
+    createdAt: serverTs(),
+  });
+  signupBatch.set(aliceDb.collection("referral_codes").doc("ARALIC123"), {
+    userId: ALICE_UID,
+    code: "ARALIC123",
+    createdAt: serverTs(),
+  });
+  signupBatch.set(aliceDb.collection("users").doc(ALICE_UID), {
+    userId: ALICE_UID,
+    publicId: "ARN112233",
+    name: "Alice Gamer",
+    email: "alice@gmail.com",
+    phone: "+919876543210",
+    avatarUrl: "",
+    role: "USER",
+    accountStatus: "ACTIVE",
+    banReason: "",
+    wrongClaims: 0,
+    profileLocked: false,
+    deviceId: "dev_aabbcc11",
+    kycStatus: "UNVERIFIED",
+    depositBalance: 0,
+    winningBalance: 0,
+    bonusBalance: 0,
+    savedUpiId: "",
+    savedBankAccount: "",
+    savedBankIfsc: "",
+    ffIgn: "",
+    ffUid: "",
+    xp: 0,
+    matchesPlayed: 0,
+    matchesWon: 0,
+    totalKills: 0,
+    coinsWon: 0,
+    weeklyWinnings: 0,
+    weeklyKills: 0,
+    weekKey: "2026-W49",
+    favoriteTournaments: [],
+    referralCode: "ARALIC123",
+    referredBy: "",
+    referralRewarded: false,
+    ageAndStateDeclared: true,
+    tcAccepted: true,
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+  });
+  signupBatch.set(aliceDb.collection("leaderboard").doc(ALICE_UID), {
+    userId: ALICE_UID,
+    publicId: "ARN112233",
+    name: "Alice Gamer",
+    avatarUrl: "",
+    ign: "",
+    ffUid: "",
+    xp: 0,
+    level: 1,
+    matchesPlayed: 0,
+    matchesWon: 0,
+    totalKills: 0,
+    coinsWon: 0,
+    weeklyWinnings: 0,
+    weeklyKills: 0,
+    weekKey: "2026-W49",
+    updatedAt: serverTs(),
+  });
+  await assertSucceeds(signupBatch.commit());
 
+  // 2. Seed wallet balances via admin and open rounds (Color Win, Big/Small, Gali)
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      depositBalance: 500,
+      bonusBalance: 100,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("game_rounds").doc("CP_20261206_10").set({
+      gameType: "COLOR_PREDICTION",
+      market: "CP_3M",
+      title: "Color Win 3-Min",
+      periodCode: "20261206040010",
+      status: "OPEN",
+      settlementMode: "AUTO",
+      payoutMultiplier: 2.0,
+      singleNumberMultiplier: 9.0,
+      winningOutcome: "",
+      minStake: 10,
+      maxStake: 10000,
+      endsAtMillis: Date.now() + 180000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("game_rounds").doc("GALI_20261206").set({
+      gameType: "NUMBER_DRAW",
+      market: "GALI",
+      title: "Gali Super Jodi",
+      periodCode: "GALI-06DEC",
+      status: "OPEN",
+      settlementMode: "AUTO",
+      payoutMultiplier: 90.0,
+      singleNumberMultiplier: 9.0,
+      winningOutcome: "",
+      minStake: 10,
+      maxStake: 10000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 3. Atomic Color Win bet batch (users Action 2 + game_entries + transactions + public_activity)
+  const colorBetBatch = aliceDb.batch();
+  colorBetBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    depositBalance: 420,
+    winningBalance: 0,
+    bonusBalance: 80,
+    xp: 10,
+    matchesPlayed: 1,
+    dailyBetDate: "2026-12-06",
+    dailyBetTotal: 100,
+    updatedAt: serverTs(),
+  });
+  colorBetBatch.set(aliceDb.collection("game_entries").doc("bet_cp_1"), {
+    userId: ALICE_UID,
+    roundId: "CP_20261206_10",
+    gameType: "COLOR_PREDICTION",
+    market: "CP_3M",
+    selection: "GREEN",
+    stake: 100,
+    potentialPayout: 200,
+    status: "OPEN",
+    payout: 0,
+    createdAt: serverTs(),
+  });
+  colorBetBatch.set(aliceDb.collection("transactions").doc("tx_cp_1"), {
+    userId: ALICE_UID,
+    type: "GAME_ENTRY",
+    walletBucket: "DEPOSIT",
+    amount: 100,
+    tdsAmount: 0,
+    netAmount: 100,
+    referenceId: "20261206040010",
+    description: "Color Win 3-Min: Pick #GREEN (Potential ₹200)",
+    status: "COMPLETED",
+    createdAt: serverTs(),
+  });
+  colorBetBatch.set(aliceDb.collection("public_activity").doc("act_cp_1"), {
+    maskedId: "ARN***233",
+    actionText: "placed ₹100 on Color Win 3-Min (GREEN)",
+    amountInr: 100,
+    category: "GAME",
+    createdAt: serverTs(),
+  });
+  await assertSucceeds(colorBetBatch.commit());
+
+  // 4. Atomic Gali/Disawar bet batch
+  const galiBetBatch = aliceDb.batch();
+  galiBetBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    depositBalance: 380,
+    winningBalance: 0,
+    bonusBalance: 70,
+    xp: 20,
+    matchesPlayed: 2,
+    dailyBetDate: "2026-12-06",
+    dailyBetTotal: 150,
+    updatedAt: serverTs(),
+  });
+  galiBetBatch.set(aliceDb.collection("game_entries").doc("bet_gali_1"), {
+    userId: ALICE_UID,
+    roundId: "GALI_20261206",
+    gameType: "NUMBER_DRAW",
+    market: "GALI",
+    selection: "42",
+    stake: 50,
+    potentialPayout: 4500,
+    status: "OPEN",
+    payout: 0,
+    createdAt: serverTs(),
+  });
+  await assertSucceeds(galiBetBatch.commit());
+
+  // 5. Cross-user isolation & self-balance tampering blocked
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("game_entries").doc("bet_cp_1").get());
+  await assertFails(bobDb.collection("transactions").doc("tx_cp_1").get());
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      depositBalance: 9999,
+      winningBalance: 0,
+      bonusBalance: 70,
+      updatedAt: serverTs(),
+    })
+  );
+});
+
+test("Admin Themes, APK & Alerts permissions work for primary, role=ADMIN, and claim admins; blocked for players", async () => {
+  const aliceDb = signedInAlice();
+  const roleAdminUid = "role_admin_uid_1";
+  const roleAdminDb = testEnv
+    .authenticatedContext(roleAdminUid, { email: "roleadmin@arenora.test" })
+    .firestore();
+  const now = pastDate(2000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(roleAdminUid).set(
+      validUserPayload(roleAdminUid, {
+        name: "Role Admin",
+        email: "roleadmin@arenora.test",
+        role: "ADMIN",
+      })
+    );
+  });
+
+  // Non-admin player cannot write platform config, notifications, or audit_logs
+  await assertFails(
+    aliceDb.collection("app_config").doc("platform").set({
+      apkUrl: "https://evil.test/app.apk",
+      festivalTheme: "DIWALI",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("notifications").doc("bad_notif").set({
+      userId: "ALL",
+      title: "Fake Alert",
+      body: "Unauthorized",
+      type: "ANNOUNCEMENT",
+      read: false,
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("audit_logs").doc("bad_log").set({
+      adminId: ALICE_UID,
+      adminEmail: "alice@gmail.com",
+      action: "TEST",
+      targetUserId: "SYSTEM",
+      details: "Unauthorized",
+      createdAt: now,
+    })
+  );
+
+  // role=ADMIN user CAN save platform theme/APK config, send notifications, and log audits
+  await assertSucceeds(
+    roleAdminDb.collection("app_config").doc("platform").set({
+      apkUrl: "https://arenora.netlify.app/arenora-bet.apk",
+      apkVersion: "1.0.5",
+      apkReleaseNotes: "Updated APK",
+      festivalTheme: "HOLI",
+      festivalStartAt: "",
+      festivalEndAt: "",
+      festivalBannerText: "Happy Holi!",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    roleAdminDb.collection("notifications").doc("notif_ok_1").set({
+      userId: "ALL",
+      title: "Holi Event Live",
+      body: "Join Free Fire rooms now!",
+      type: "ANNOUNCEMENT",
+      read: false,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    roleAdminDb.collection("audit_logs").doc("log_ok_1").set({
+      adminId: roleAdminUid,
+      adminEmail: "roleadmin@arenora.test",
+      action: "PLATFORM_CONFIG_UPDATED",
+      targetUserId: "SYSTEM",
+      details: "Theme=HOLI, APK=1.0.5",
+      createdAt: now,
+    })
+  );
+});

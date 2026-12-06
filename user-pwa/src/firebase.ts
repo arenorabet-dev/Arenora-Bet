@@ -4,18 +4,22 @@ import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager
 import { getFunctions } from "firebase/functions";
 import { getStorage } from "firebase/storage";
 
+const envVal = (v: unknown, fallback: string) =>
+  typeof v === "string" && v.trim().length > 0 ? v.trim() : fallback;
+
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyC1QYFbqx-BLyM5YNM76TBtYUZuwdG8O20",
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "gen-lang-client-0057089952.firebaseapp.com",
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "gen-lang-client-0057089952",
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "gen-lang-client-0057089952.firebasestorage.app",
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "430527937322",
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || "1:430527937322:android:f39cfa931b54e7b2203c53"
+  apiKey: envVal(import.meta.env.VITE_FIREBASE_API_KEY, "AIzaSyC1QYFbqx-BLyM5YNM76TBtYUZuwdG8O20"),
+  authDomain: envVal(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN, "gen-lang-client-0057089952.firebaseapp.com"),
+  projectId: envVal(import.meta.env.VITE_FIREBASE_PROJECT_ID, "gen-lang-client-0057089952"),
+  storageBucket: envVal(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET, "gen-lang-client-0057089952.firebasestorage.app"),
+  messagingSenderId: envVal(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID, "430527937322"),
+  appId: envVal(import.meta.env.VITE_FIREBASE_APP_ID, "1:430527937322:android:f39cfa931b54e7b2203c53")
 };
 
-export const FIRESTORE_DATABASE_ID =
-  import.meta.env.VITE_FIRESTORE_DATABASE_ID ||
-  "ai-studio-android-arenora-891d625d-9f90-452c-a3fe-59115b766898";
+export const FIRESTORE_DATABASE_ID = envVal(
+  import.meta.env.VITE_FIRESTORE_DATABASE_ID,
+  "ai-studio-android-arenora-891d625d-9f90-452c-a3fe-59115b766898"
+);
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);

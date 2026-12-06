@@ -137,7 +137,7 @@ export default function App() {
         (s) => {
           setPlatformConfig(s.exists() ? ({ id: s.id, ...s.data() } as PlatformConfig) : null);
         },
-        () => {}
+        onErr("Platform config")
       ),
       onSnapshot(
         query(collection(db, "announcements"), orderBy("createdAt", "desc")),
@@ -237,9 +237,18 @@ export default function App() {
     e.preventDefault();
     setAuthBusy(true);
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
     } catch (err) {
-      notify((err as Error).message, true);
+      const code = String((err as { code?: string })?.code || "").toLowerCase();
+      if (
+        code.includes("invalid-credential") ||
+        code.includes("wrong-password") ||
+        code.includes("user-not-found")
+      ) {
+        notify("Invalid admin email or password.", true);
+      } else {
+        notify((err as Error).message, true);
+      }
     } finally {
       setAuthBusy(false);
     }

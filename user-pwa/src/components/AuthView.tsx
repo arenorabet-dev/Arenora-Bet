@@ -101,7 +101,7 @@ export function AuthView({ notify }: Props) {
       if (mode === "LOGIN") {
         await signInPlayer(identifier, password);
       } else {
-        await createPlayerAccount({
+        const res = await createPlayerAccount({
           name,
           email: identifier,
           password,
@@ -110,7 +110,11 @@ export function AuthView({ notify }: Props) {
           ageAndStateDeclared: ageDeclared,
           tcAccepted
         });
-        notify("Welcome to Arenora Bet! Your unique ARN ID is ready.");
+        notify(
+          res.verificationSent
+            ? `Welcome! ID ${res.publicId} created. Verification email sent — check Inbox or Spam.`
+            : `Welcome to Arenora Bet! Your unique ID ${res.publicId} is ready.`
+        );
       }
       setFailedAttempts(0);
     } catch (err) {

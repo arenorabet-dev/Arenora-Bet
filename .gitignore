@@ -18,5 +18,13 @@ local.properties
 debug.keystore
 *.keystore
 *.jks
+keystore.properties
+signing.properties
+*-keystore-password*.txt
+user-pwa/android/app/google-services.json
+user-pwa/android/.gradle/
+user-pwa/android/app/build/
+user-pwa/android/local.properties
+release-artifacts/
 *-debug.log
 

@@ -41,17 +41,23 @@ service cloud.firestore {
             request.auth.token.email.lower() == 'arenorabet@gmail.com' ||
             (
               exists(/databases/$(database)/documents/admins/primary) &&
-              'email' in get(/databases/$(database)/documents/admins/primary).data &&
-              get(/databases/$(database)/documents/admins/primary).data.email.lower() == request.auth.token.email.lower()
+              get(/databases/$(database)/documents/admins/primary).data.get('email', '').lower() == request.auth.token.email.lower()
             )
           )
+        ) ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'USER') in ['ADMIN', 'admin']
         )
       );
     }
 
     function isNotBanned() {
-      return !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
-             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus != 'BANNED';
+      return !exists(/databases/$(database)/documents/users/$(request.auth.uid)) || (
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('accountStatus', 'ACTIVE') != 'BANNED' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('status', 'active') != 'banned' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isBanned', false) != true
+      );
     }
 
     // --- Validation Helpers ---
@@ -171,45 +177,43 @@ service cloud.firestore {
              data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              (!('publicId' in data) || (data.publicId is string && data.publicId.matches('^ARN[0-9]{6}$'))) &&
              data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
-             data.email is string && data.email.size() <= 120 &&
+             data.email is string && data.email.size() <= 180 &&
              data.phone is string && data.phone.size() <= 24 &&
-             data.get('avatarUrl', '') is string && data.get('avatarUrl', '').size() <= 300000 &&
-             data.role in ['USER', 'ADMIN'] &&
+             (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 300000)) &&
+             data.role in ['USER', 'ADMIN', 'admin'] &&
              data.accountStatus in ['ACTIVE', 'BANNED'] &&
-             data.get('banReason', '') is string && data.get('banReason', '').size() <= 300 &&
-             data.get('wrongClaims', 0) is int && data.get('wrongClaims', 0) >= 0 &&
-             data.get('profileLocked', false) is bool &&
-             data.get('deviceId', '') is string && data.get('deviceId', '').size() <= 128 &&
-             data.get('dailyBetDate', '') is string && data.get('dailyBetDate', '').size() <= 16 &&
-             data.get('dailyBetTotal', 0) is number && data.get('dailyBetTotal', 0) >= 0 &&
+             (!('banReason' in data) || (data.banReason is string && data.banReason.size() <= 300)) &&
+             (!('wrongClaims' in data) || (data.wrongClaims is int && data.wrongClaims >= 0)) &&
+             (!('profileLocked' in data) || data.profileLocked is bool) &&
+             (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128)) &&
+             (!('dailyBetDate' in data) || (data.dailyBetDate is string && data.dailyBetDate.size() <= 16)) &&
+             (!('dailyBetTotal' in data) || (data.dailyBetTotal is number && data.dailyBetTotal >= 0)) &&
              data.kycStatus in ['UNVERIFIED', 'PENDING', 'VERIFIED', 'REJECTED'] &&
-             data.get('kycPanNumber', '') is string &&
-             data.get('kycGovIdNumber', '') is string &&
-             data.get('kycDocSummary', '') is string &&
-             data.get('kycImageBase64', '') is string && data.get('kycImageBase64', '').size() <= 300000 &&
              data.depositBalance is number && data.depositBalance >= 0 &&
              data.winningBalance is number && data.winningBalance >= 0 &&
              data.bonusBalance is number && data.bonusBalance >= 0 &&
-             data.get('savedUpiId', '') is string &&
-             data.get('savedBankAccount', '') is string &&
-             data.get('savedBankIfsc', '') is string &&
-             data.get('ffIgn', '') is string &&
-             data.get('ffUid', '') is string &&
-             data.get('xp', 0) is number && data.get('xp', 0) >= 0 &&
-             data.get('matchesPlayed', 0) is int && data.get('matchesPlayed', 0) >= 0 &&
-             data.get('matchesWon', 0) is int && data.get('matchesWon', 0) >= 0 &&
-             data.get('totalKills', 0) is int && data.get('totalKills', 0) >= 0 &&
-             data.get('coinsWon', 0) is number && data.get('coinsWon', 0) >= 0 &&
-             data.get('weeklyWinnings', 0) is number && data.get('weeklyWinnings', 0) >= 0 &&
-             data.get('weeklyKills', 0) is int && data.get('weeklyKills', 0) >= 0 &&
-             data.get('weekKey', '') is string &&
-             data.get('favoriteTournaments', []) is list && data.get('favoriteTournaments', []).size() <= 100 &&
+             (!('xp' in data) || (data.xp is number && data.xp >= 0)) &&
+             (!('matchesPlayed' in data) || (data.matchesPlayed is int && data.matchesPlayed >= 0)) &&
+             (!('matchesWon' in data) || (data.matchesWon is int && data.matchesWon >= 0)) &&
+             (!('totalKills' in data) || (data.totalKills is int && data.totalKills >= 0)) &&
+             (!('coinsWon' in data) || (data.coinsWon is number && data.coinsWon >= 0)) &&
+             (!('favoriteTournaments' in data) || (data.favoriteTournaments is list && data.favoriteTournaments.size() <= 100)) &&
              data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 32 &&
-             data.get('referredBy', '') is string &&
              data.referralRewarded is bool &&
              data.ageAndStateDeclared is bool &&
              data.tcAccepted is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserAdminUpdate(data) {
+      return data.keys().hasOnly(['userId', 'publicId', 'name', 'email', 'phone', 'avatarUrl', 'role', 'accountStatus', 'banReason', 'wrongClaims', 'profileLocked', 'deviceId', 'dailyBetDate', 'dailyBetTotal', 'kycStatus', 'kycPanNumber', 'kycGovIdNumber', 'kycDocSummary', 'kycImageBase64', 'depositBalance', 'winningBalance', 'bonusBalance', 'savedUpiId', 'savedBankAccount', 'savedBankIfsc', 'ffIgn', 'ffUid', 'xp', 'matchesPlayed', 'matchesWon', 'totalKills', 'coinsWon', 'weeklyWinnings', 'weeklyKills', 'weekKey', 'favoriteTournaments', 'referralCode', 'referredBy', 'referralRewarded', 'ageAndStateDeclared', 'tcAccepted', 'createdAt', 'updatedAt']) &&
+             data.role in ['USER', 'ADMIN', 'admin'] &&
+             data.accountStatus in ['ACTIVE', 'BANNED'] &&
+             data.kycStatus in ['UNVERIFIED', 'PENDING', 'VERIFIED', 'REJECTED'] &&
+             data.depositBalance is number && data.depositBalance >= 0 &&
+             data.winningBalance is number && data.winningBalance >= 0 &&
+             data.bonusBalance is number && data.bonusBalance >= 0 &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -603,10 +607,65 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    function isValidBonusClaim(userId) {
+    function isValidBonusClaim(userId, d, e) {
       let claim = getAfter(/databases/$(database)/documents/reward_claims/$(userId)).data;
       return claim.lastClaimedAt == request.time &&
-        incoming().bonusBalance == existing().bonusBalance + claim.lastCoins;
+        d.bonusBalance == e.bonusBalance + claim.lastCoins;
+    }
+
+    function isValidUserSelfBase(userId, d, e) {
+      return isValidId(userId) &&
+        isVerifiedUser() &&
+        isOwner(userId) &&
+        d.userId == e.userId &&
+        d.createdAt == e.createdAt &&
+        e.get('accountStatus', 'ACTIVE') == 'ACTIVE' &&
+        d.role == e.role &&
+        d.accountStatus == e.accountStatus &&
+        d.get('referralRewarded', false) == e.get('referralRewarded', false) &&
+        d.get('referralCode', '') == e.get('referralCode', '') &&
+        d.updatedAt is timestamp && d.updatedAt <= request.time;
+    }
+
+    function isValidUserSelfAction(userId, d, e) {
+      let changed = d.diff(e).affectedKeys();
+      return isValidUserSelfBase(userId, d, e) && (
+        // Action 1: Profile, Avatar & Gaming Identity Update
+        (changed.hasOnly(['name', 'phone', 'avatarUrl', 'publicId', 'savedUpiId', 'savedBankAccount', 'savedBankIfsc', 'ffIgn', 'ffUid', 'favoriteTournaments', 'profileLocked', 'updatedAt']) &&
+         d.name is string && d.name.size() >= 2 && d.name.size() <= 80 &&
+         d.phone is string && d.phone.size() <= 24 &&
+         (!('avatarUrl' in d) || (d.avatarUrl is string && d.avatarUrl.size() <= 300000)) &&
+         (!('favoriteTournaments' in d) || (d.favoriteTournaments is list && d.favoriteTournaments.size() <= 100)) &&
+         (!('publicId' in d) || (d.publicId is string && d.publicId.matches('^ARN[0-9]{6}$'))) &&
+         (!('publicId' in e) || e.publicId == '' || d.publicId == e.publicId) &&
+         (
+           e.get('profileLocked', false) == false ||
+           (
+             d.name == e.name &&
+             d.get('avatarUrl', '') == e.get('avatarUrl', '') &&
+             d.get('ffIgn', '') == e.get('ffIgn', '') &&
+             d.get('ffUid', '') == e.get('ffUid', '') &&
+             d.get('profileLocked', false) == true
+           )
+         )) ||
+        // Action 2: Atomic Balance Deduction (bets, tournament entry, withdrawal)
+        (changed.hasOnly(['depositBalance', 'winningBalance', 'bonusBalance', 'xp', 'matchesPlayed', 'dailyBetDate', 'dailyBetTotal', 'updatedAt']) &&
+         d.depositBalance is number && d.depositBalance >= 0 && d.depositBalance <= e.depositBalance &&
+         d.winningBalance is number && d.winningBalance >= 0 && d.winningBalance <= e.winningBalance &&
+         d.bonusBalance is number && d.bonusBalance >= 0 && d.bonusBalance <= e.bonusBalance &&
+         (!('xp' in d) || (d.xp is number && d.xp >= 0)) &&
+         (!('matchesPlayed' in d) || (d.matchesPlayed is int && d.matchesPlayed >= 0)) &&
+         (!('dailyBetDate' in d) || (d.dailyBetDate is string && d.dailyBetDate.size() <= 16)) &&
+         (!('dailyBetTotal' in d) || (d.dailyBetTotal is number && d.dailyBetTotal >= 0))) ||
+        // Action 3: Server-time gated Daily Reward or Promo Claim
+        (changed.hasOnly(['bonusBalance', 'xp', 'coinsWon', 'updatedAt']) &&
+         d.bonusBalance is number &&
+         d.bonusBalance > e.bonusBalance &&
+         d.bonusBalance <= e.bonusBalance + 1000 &&
+         (!('xp' in d) || (d.xp is number && d.xp >= 0)) &&
+         (!('coinsWon' in d) || (d.coinsWon is number && d.coinsWon >= 0)) &&
+         isValidBonusClaim(userId, d, e))
+      );
     }
 
     match /users/{userId} {
@@ -630,51 +689,11 @@ service cloud.firestore {
       );
 
       allow update: if isValidId(userId) &&
-        incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt && (
-          isAdmin() || (
-            isVerifiedUser() &&
-            isOwner(userId) &&
-            existing().accountStatus == 'ACTIVE' &&
-            incoming().role == existing().role &&
-            incoming().accountStatus == existing().accountStatus &&
-            incoming().referralRewarded == existing().referralRewarded &&
-            incoming().referralCode == existing().referralCode &&
-            (
-              // Action 1: Profile, Avatar & Gaming Identity Update (respects profileLocked once set)
-              (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'avatarUrl', 'publicId', 'savedUpiId', 'savedBankAccount', 'savedBankIfsc', 'ffIgn', 'ffUid', 'favoriteTournaments', 'profileLocked', 'updatedAt']) &&
-               incoming().depositBalance == existing().depositBalance &&
-               incoming().winningBalance == existing().winningBalance &&
-               incoming().bonusBalance == existing().bonusBalance &&
-               incoming().kycStatus == existing().kycStatus &&
-               (!('publicId' in existing()) || existing().publicId == '' || incoming().publicId == existing().publicId) &&
-               (
-                 existing().get('profileLocked', false) == false ||
-                 (
-                   incoming().name == existing().name &&
-                   incoming().get('avatarUrl', '') == existing().get('avatarUrl', '') &&
-                   incoming().get('ffIgn', '') == existing().get('ffIgn', '') &&
-                   incoming().get('ffUid', '') == existing().get('ffUid', '') &&
-                   incoming().get('profileLocked', false) == true
-                 )
-               )) ||
-              // Action 2: Atomic Balance Deduction (never increases any balance)
-              (incoming().diff(existing()).affectedKeys().hasOnly(['depositBalance', 'winningBalance', 'bonusBalance', 'xp', 'matchesPlayed', 'dailyBetDate', 'dailyBetTotal', 'updatedAt']) &&
-               incoming().depositBalance <= existing().depositBalance &&
-               incoming().winningBalance <= existing().winningBalance &&
-               incoming().bonusBalance <= existing().bonusBalance &&
-               incoming().kycStatus == existing().kycStatus) ||
-              // Action 3: Server-time gated Daily Reward or Promo Claim
-              (incoming().diff(existing()).affectedKeys().hasOnly(['bonusBalance', 'xp', 'coinsWon', 'updatedAt']) &&
-               incoming().depositBalance == existing().depositBalance &&
-               incoming().winningBalance == existing().winningBalance &&
-               incoming().bonusBalance > existing().bonusBalance &&
-               incoming().bonusBalance <= existing().bonusBalance + 1000 &&
-               incoming().kycStatus == existing().kycStatus &&
-               isValidBonusClaim(userId))
-            )
-          )
-        ) && isValidUser(incoming());
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.createdAt == resource.data.createdAt && (
+          isValidUserSelfAction(userId, request.resource.data, resource.data) ||
+          (isAdmin() && isValidUserAdminUpdate(request.resource.data))
+        );
 
       allow delete: if isAdmin();
     }

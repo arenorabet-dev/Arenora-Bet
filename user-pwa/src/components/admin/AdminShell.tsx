@@ -45,7 +45,7 @@ import { AdminReportsTab, AuditLogItem } from "./AdminReportsTab";
 import { AdminTournaments } from "./AdminTournaments";
 import { AdminWalletTab } from "./AdminWalletTab";
 import { isAdminEmail, setActiveAdminEmail } from "./adminService";
-import { ensureLiveLobbiesAndSettle } from "../../services/playerFirestore";
+import { ensureLiveLobbiesAndSettle, formatAuthError } from "../../services/playerFirestore";
 
 type AdminSection =
   | "DASHBOARD"
@@ -110,57 +110,85 @@ export function AdminShell({ user, onExitAdmin, notify }: AdminShellProps) {
   useEffect(() => {
     if (!isAdmin) return;
     ensureLiveLobbiesAndSettle().catch(() => {});
+    const onErr = (label: string) => (err: Error) => {
+      notify(`${label}: ${err.message}`, true);
+    };
 
     const unsubs = [
-      onSnapshot(collection(db, "users"), (s) =>
-        setUsers(s.docs.map((d) => ({ id: d.id, ...d.data() } as UserProfile)))
+      onSnapshot(
+        collection(db, "users"),
+        (s) => setUsers(s.docs.map((d) => ({ id: d.id, ...d.data() } as UserProfile))),
+        onErr("Users")
       ),
-      onSnapshot(query(collection(db, "tournaments"), orderBy("createdAt", "desc")), (s) =>
-        setTournaments(s.docs.map((d) => ({ id: d.id, ...d.data() } as Tournament)))
+      onSnapshot(
+        query(collection(db, "tournaments"), orderBy("createdAt", "desc")),
+        (s) => setTournaments(s.docs.map((d) => ({ id: d.id, ...d.data() } as Tournament))),
+        onErr("Tournaments")
       ),
-      onSnapshot(collection(db, "tournament_registrations"), (s) =>
-        setRegistrations(s.docs.map((d) => ({ id: d.id, ...d.data() } as TournamentRegistration)))
+      onSnapshot(
+        collection(db, "tournament_registrations"),
+        (s) => setRegistrations(s.docs.map((d) => ({ id: d.id, ...d.data() } as TournamentRegistration))),
+        onErr("Registrations")
       ),
-      onSnapshot(query(collection(db, "game_rounds"), orderBy("createdAt", "desc")), (s) =>
-        setRounds(s.docs.map((d) => ({ id: d.id, ...d.data() } as GameRound)))
+      onSnapshot(
+        query(collection(db, "game_rounds"), orderBy("createdAt", "desc")),
+        (s) => setRounds(s.docs.map((d) => ({ id: d.id, ...d.data() } as GameRound))),
+        onErr("Game rounds")
       ),
-      onSnapshot(collection(db, "game_entries"), (s) =>
-        setEntries(s.docs.map((d) => ({ id: d.id, ...d.data() } as GameEntry)))
+      onSnapshot(
+        collection(db, "game_entries"),
+        (s) => setEntries(s.docs.map((d) => ({ id: d.id, ...d.data() } as GameEntry))),
+        onErr("Game entries")
       ),
-      onSnapshot(query(collection(db, "announcements"), orderBy("createdAt", "desc")), (s) =>
-        setAnnouncements(s.docs.map((d) => ({ id: d.id, ...d.data() } as Announcement)))
+      onSnapshot(
+        query(collection(db, "announcements"), orderBy("createdAt", "desc")),
+        (s) => setAnnouncements(s.docs.map((d) => ({ id: d.id, ...d.data() } as Announcement))),
+        onErr("Announcements")
       ),
-      onSnapshot(collection(db, "promo_codes"), (s) =>
-        setPromoCodes(s.docs.map((d) => ({ id: d.id, ...d.data() } as PromoCode)))
+      onSnapshot(
+        collection(db, "promo_codes"),
+        (s) => setPromoCodes(s.docs.map((d) => ({ id: d.id, ...d.data() } as PromoCode))),
+        onErr("Promo codes")
       ),
-      onSnapshot(doc(db, "arena_config", "arena"), (s) =>
-        setArenaConfig(s.exists() ? ({ id: s.id, ...s.data() } as ArenaConfig) : null)
+      onSnapshot(
+        doc(db, "arena_config", "arena"),
+        (s) => setArenaConfig(s.exists() ? ({ id: s.id, ...s.data() } as ArenaConfig) : null),
+        onErr("Arena config")
       ),
-      onSnapshot(doc(db, "app_config", "payments"), (s) =>
-        setAppConfig(s.exists() ? ({ id: s.id, ...s.data() } as AppConfig) : null)
+      onSnapshot(
+        doc(db, "app_config", "payments"),
+        (s) => setAppConfig(s.exists() ? ({ id: s.id, ...s.data() } as AppConfig) : null),
+        onErr("Payment config")
       ),
-      onSnapshot(doc(db, "app_config", "platform"), (s) =>
-        setPlatformConfig(s.exists() ? ({ id: s.id, ...s.data() } as PlatformConfig) : null)
+      onSnapshot(
+        doc(db, "app_config", "platform"),
+        (s) => setPlatformConfig(s.exists() ? ({ id: s.id, ...s.data() } as PlatformConfig) : null),
+        onErr("Platform config")
       ),
       onSnapshot(
         query(collection(db, "deposits"), orderBy("createdAt", "desc"), limit(150)),
-        (s) => setDeposits(s.docs.map((d) => ({ id: d.id, ...d.data() } as DepositRequest)))
+        (s) => setDeposits(s.docs.map((d) => ({ id: d.id, ...d.data() } as DepositRequest))),
+        onErr("Deposits")
       ),
       onSnapshot(
         query(collection(db, "withdrawals"), orderBy("createdAt", "desc"), limit(150)),
-        (s) => setWithdrawals(s.docs.map((d) => ({ id: d.id, ...d.data() } as WithdrawalRequest)))
+        (s) => setWithdrawals(s.docs.map((d) => ({ id: d.id, ...d.data() } as WithdrawalRequest))),
+        onErr("Withdrawals")
       ),
       onSnapshot(
         query(collection(db, "transactions"), orderBy("createdAt", "desc"), limit(300)),
-        (s) => setTransactions(s.docs.map((d) => ({ id: d.id, ...d.data() } as WalletTransaction)))
+        (s) => setTransactions(s.docs.map((d) => ({ id: d.id, ...d.data() } as WalletTransaction))),
+        onErr("Transactions")
       ),
       onSnapshot(
         query(collection(db, "support_tickets"), orderBy("createdAt", "desc")),
-        (s) => setTickets(s.docs.map((d) => ({ id: d.id, ...d.data() } as SupportTicket)))
+        (s) => setTickets(s.docs.map((d) => ({ id: d.id, ...d.data() } as SupportTicket))),
+        onErr("Tickets")
       ),
       onSnapshot(
         query(collection(db, "audit_logs"), orderBy("createdAt", "desc"), limit(100)),
-        (s) => setLogs(s.docs.map((d) => ({ id: d.id, ...d.data() } as AuditLogItem)))
+        (s) => setLogs(s.docs.map((d) => ({ id: d.id, ...d.data() } as AuditLogItem))),
+        onErr("Audit logs")
       )
     ];
 
@@ -171,10 +199,10 @@ export function AdminShell({ user, onExitAdmin, notify }: AdminShellProps) {
     e.preventDefault();
     setAuthBusy(true);
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
       notify("Signed in to Arenora Admin Console.");
     } catch (err) {
-      notify((err as Error).message, true);
+      notify(formatAuthError(err), true);
     } finally {
       setAuthBusy(false);
     }

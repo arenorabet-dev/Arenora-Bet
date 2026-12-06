@@ -1,7 +1,9 @@
 import {
   createUserWithEmailAndPassword,
+  sendEmailVerification,
   sendPasswordResetEmail,
-  signInWithEmailAndPassword
+  signInWithEmailAndPassword,
+  updateProfile
 } from "firebase/auth";
 import {
   collection,
@@ -84,14 +86,70 @@ async function resolveEmailFromIdentifier(rawIdentifier: string): Promise<string
   throw new Error("Enter a valid Email, 10-digit Phone, or User ID (e.g. ARN482910).");
 }
 
+export function formatAuthError(err: unknown): string {
+  const code = String((err as { code?: string })?.code || "").toLowerCase();
+  const msg = String((err as { message?: string })?.message || "");
+  if (code.includes("email-already-in-use")) {
+    return "This email is already registered. Please sign in or reset your password.";
+  }
+  if (
+    code.includes("invalid-credential") ||
+    code.includes("wrong-password") ||
+    code.includes("user-not-found") ||
+    code.includes("invalid-login-credentials")
+  ) {
+    return "Incorrect email/password or account not found. Please check your credentials or sign up first.";
+  }
+  if (code.includes("weak-password")) {
+    return "Password is too weak. Use at least 8 characters.";
+  }
+  if (code.includes("invalid-email")) {
+    return "Enter a valid email address.";
+  }
+  if (code.includes("too-many-requests")) {
+    return "Too many attempts from this device. Please wait a few minutes and try again.";
+  }
+  if (code.includes("network-request-failed")) {
+    return "Network error. Please check your internet connection and try again.";
+  }
+  if (code.includes("operation-not-allowed")) {
+    return "Email/Password sign-in is disabled in Firebase Authentication Console.";
+  }
+  if (code.includes("unauthorized-domain")) {
+    return "This domain is not authorized in Firebase Auth Settings.";
+  }
+  if (code.includes("permission-denied") || msg.toLowerCase().includes("missing or insufficient permissions")) {
+    return "Permission denied by security rules. Please re-sign in or try again.";
+  }
+  return msg || "Something went wrong. Please try again.";
+}
+
 export async function signInPlayer(identifier: string, password: string) {
   const email = await resolveEmailFromIdentifier(identifier);
-  await signInWithEmailAndPassword(auth, email, password);
+  try {
+    await signInWithEmailAndPassword(auth, email, password);
+  } catch (err) {
+    throw new Error(formatAuthError(err));
+  }
 }
 
 export async function sendResetPassword(identifier: string) {
   const email = await resolveEmailFromIdentifier(identifier);
-  await sendPasswordResetEmail(auth, email);
+  try {
+    await sendPasswordResetEmail(auth, email);
+  } catch (err) {
+    throw new Error(formatAuthError(err));
+  }
+}
+
+export async function resendVerificationEmail(): Promise<void> {
+  const user = requireUser();
+  if (user.emailVerified) return;
+  try {
+    await sendEmailVerification(user);
+  } catch (err) {
+    throw new Error(formatAuthError(err));
+  }
 }
 
 export async function validateReferralCode(
@@ -120,21 +178,30 @@ const DISPOSABLE_DOMAINS = new Set([
   "mailinator.com",
   "tempmail.com",
   "temp-mail.org",
+  "tempmailo.com",
+  "tempail.com",
   "10minutemail.com",
+  "10mail.org",
   "guerrillamail.com",
+  "guerrillamail.info",
+  "guerrillamailblock.com",
   "yopmail.com",
   "throwawaymail.com",
   "getnada.com",
   "trashmail.com",
+  "trashmail.net",
   "fakeinbox.com",
+  "emailfake.com",
+  "fakemail.net",
   "sharklasers.com",
   "dispostable.com",
   "maildrop.cc",
+  "mailnesia.com",
   "mohmal.com",
   "mintemail.com",
   "emailondeck.com",
   "burnermail.io",
-  "guerrillamailblock.com"
+  "crazymailing.com"
 ]);
 
 export function isDisposableEmail(emailRaw: string): boolean {
@@ -204,9 +271,21 @@ export async function createPlayerAccount(params: {
     // Otherwise Cloud Function not deployed / offline -> continue with client-side validation
   }
 
+  // Pre-check mobile uniqueness before creating Firebase Auth account
+  const existingPhone = await getDoc(doc(db, "phone_index", cleanPhone)).catch(() => null);
+  if (existingPhone && existingPhone.exists()) {
+    throw new Error("This mobile number is already registered.");
+  }
+
   const deviceHash = getDeviceHash();
-  const cred = await createUserWithEmailAndPassword(auth, email, params.password);
+  let cred;
+  try {
+    cred = await createUserWithEmailAndPassword(auth, email, params.password);
+  } catch (err) {
+    throw new Error(formatAuthError(err));
+  }
   const uid = cred.user.uid;
+  await updateProfile(cred.user, { displayName: name.slice(0, 80) }).catch(() => {});
   const myRefCode = `AR${uid.slice(0, 4).toUpperCase()}${Math.floor(100 + Math.random() * 899)}`;
   const publicId = await pickAvailablePublicId();
   const weekKey = getCurrentWeekKey();
@@ -354,8 +433,18 @@ export async function createPlayerAccount(params: {
     });
   } catch (err) {
     await cred.user.delete().catch(() => {});
-    throw err;
+    throw new Error(formatAuthError(err));
   }
+
+  let verificationSent = false;
+  try {
+    await sendEmailVerification(cred.user);
+    verificationSent = true;
+  } catch {
+    verificationSent = false;
+  }
+
+  return { uid, publicId, verificationSent };
 }
 
 export async function ensureUserPublicId(profile: UserProfile): Promise<void> {
@@ -565,6 +654,13 @@ export async function ensureLiveLobbiesAndSettle() {
     }
   ];
 
+  try {
+    const ensureFn = httpsCallable(functions, "ensureActiveGameLobbies");
+    await ensureFn({});
+  } catch {
+    // Fallback to client round creation below when Functions are unavailable
+  }
+
   for (const s of specs) {
     const ref = doc(db, "game_rounds", s.id);
     const snap = await getDoc(ref).catch(() => null);
@@ -628,96 +724,120 @@ export async function placeGameEntry(params: {
   }
   const potentialPayout = Math.round(stake * mult * 100) / 100;
 
-  await runTransaction(db, async (tx) => {
-    const userRef = doc(db, "users", user.uid);
-    const roundRef = doc(db, "game_rounds", round.id);
-    const cfgRef = doc(db, "app_config", "payments");
-    const uSnap = await tx.get(userRef);
-    const rSnap = await tx.get(roundRef);
-    const cfgSnap = await tx.get(cfgRef);
-
-    if (!uSnap.exists()) throw new Error("User profile missing.");
-    if (uSnap.get("accountStatus") === "BANNED") throw new Error("Account is blocked.");
-    if (!rSnap.exists() || rSnap.get("status") !== "OPEN") throw new Error("Round is no longer open.");
-
-    const dailyLimit = cfgSnap.exists() ? Number(cfgSnap.get("dailyBetLimit") || 25000) : 25000;
-    const todayKey = getTodayIstKey();
-    const prevDate = String(uSnap.get("dailyBetDate") || "");
-    const prevTotal = prevDate === todayKey ? Number(uSnap.get("dailyBetTotal") || 0) : 0;
-    if (prevTotal + stake > dailyLimit) {
-      const remaining = Math.max(0, Math.floor(dailyLimit - prevTotal));
-      throw new Error(
-        `Daily bet limit of ₹${dailyLimit} exceeded. Remaining today: ₹${remaining}.`
-      );
+  // Primary path: trusted server-side Firebase Cloud Function transaction
+  try {
+    const placeFn = httpsCallable<
+      { roundId: string; selection: string; stake: number },
+      { success: boolean; entryId: string; potentialPayout: number }
+    >(functions, "placeGameBet");
+    await placeFn({ roundId: round.id, selection: sel, stake });
+    return;
+  } catch (err: unknown) {
+    const code = String((err as { code?: string })?.code || "").toLowerCase();
+    const shouldFallback =
+      code.includes("not-found") ||
+      code.includes("unimplemented") ||
+      code.includes("unavailable") ||
+      code.includes("internal");
+    if (!shouldFallback) {
+      throw new Error(formatAuthError(err));
     }
+  }
 
-    const dep = Number(uSnap.get("depositBalance") || 0);
-    const win = Number(uSnap.get("winningBalance") || 0);
-    const bon = Number(uSnap.get("bonusBalance") || 0);
+  try {
+    await runTransaction(db, async (tx) => {
+      const userRef = doc(db, "users", user.uid);
+      const roundRef = doc(db, "game_rounds", round.id);
+      const cfgRef = doc(db, "app_config", "payments");
+      const uSnap = await tx.get(userRef);
+      const rSnap = await tx.get(roundRef);
+      const cfgSnap = await tx.get(cfgRef);
 
-    const maxBonusUse = Math.min(bon, Math.floor(stake * 0.25));
-    let rem = stake - maxBonusUse;
-    const useDep = Math.min(dep, rem);
-    rem -= useDep;
-    const useWin = Math.min(win, rem);
-    rem -= useWin;
+      if (!uSnap.exists()) throw new Error("User profile missing.");
+      if (uSnap.get("accountStatus") === "BANNED") throw new Error("Account is blocked.");
+      if (!rSnap.exists() || rSnap.get("status") !== "OPEN") throw new Error("Round is no longer open.");
 
-    if (rem > 0.001) {
-      throw new Error("Insufficient INR balance. Deposit via UPI/Crypto in Wallet.");
-    }
+      const dailyLimit = cfgSnap.exists() ? Number(cfgSnap.get("dailyBetLimit") || 25000) : 25000;
+      const todayKey = getTodayIstKey();
+      const prevDate = String(uSnap.get("dailyBetDate") || "");
+      const prevTotal = prevDate === todayKey ? Number(uSnap.get("dailyBetTotal") || 0) : 0;
+      if (prevTotal + stake > dailyLimit) {
+        const remaining = Math.max(0, Math.floor(dailyLimit - prevTotal));
+        throw new Error(
+          `Daily bet limit of ₹${dailyLimit} exceeded. Remaining today: ₹${remaining}.`
+        );
+      }
 
-    const nextXp = Number(uSnap.get("xp") || 0) + 10;
-    const nextPlayed = Number(uSnap.get("matchesPlayed") || 0) + 1;
+      const dep = Number(uSnap.get("depositBalance") || 0);
+      const win = Number(uSnap.get("winningBalance") || 0);
+      const bon = Number(uSnap.get("bonusBalance") || 0);
 
-    tx.update(userRef, {
-      depositBalance: Math.round((dep - useDep) * 100) / 100,
-      winningBalance: Math.round((win - useWin) * 100) / 100,
-      bonusBalance: Math.round((bon - maxBonusUse) * 100) / 100,
-      xp: nextXp,
-      matchesPlayed: nextPlayed,
-      dailyBetDate: todayKey,
-      dailyBetTotal: Math.round((prevTotal + stake) * 100) / 100,
-      updatedAt: serverTimestamp()
+      const maxBonusUse = Math.min(bon, Math.floor(stake * 0.25));
+      let rem = stake - maxBonusUse;
+      const useDep = Math.min(dep, rem);
+      rem -= useDep;
+      const useWin = Math.min(win, rem);
+      rem -= useWin;
+
+      if (rem > 0.001) {
+        throw new Error("Insufficient INR balance. Deposit via UPI/Crypto in Wallet.");
+      }
+
+      const nextXp = Number(uSnap.get("xp") || 0) + 10;
+      const nextPlayed = Number(uSnap.get("matchesPlayed") || 0) + 1;
+
+      tx.update(userRef, {
+        depositBalance: Math.max(0, Math.min(dep, Math.round((dep - useDep) * 100) / 100)),
+        winningBalance: Math.max(0, Math.min(win, Math.round((win - useWin) * 100) / 100)),
+        bonusBalance: Math.max(0, Math.min(bon, Math.round((bon - maxBonusUse) * 100) / 100)),
+        xp: nextXp,
+        matchesPlayed: nextPlayed,
+        dailyBetDate: todayKey,
+        dailyBetTotal: Math.round((prevTotal + stake) * 100) / 100,
+        updatedAt: serverTimestamp()
+      });
+
+      const entryRef = doc(collection(db, "game_entries"));
+      tx.set(entryRef, {
+        userId: user.uid,
+        roundId: round.id,
+        gameType: round.gameType,
+        market: round.market || round.gameType,
+        selection: sel,
+        stake,
+        potentialPayout,
+        status: "OPEN",
+        payout: 0,
+        createdAt: serverTimestamp()
+      });
+
+      tx.set(doc(collection(db, "transactions")), {
+        userId: user.uid,
+        type: "GAME_ENTRY",
+        walletBucket: useDep > 0 ? "DEPOSIT" : useWin > 0 ? "WINNING" : "BONUS",
+        amount: stake,
+        tdsAmount: 0,
+        netAmount: stake,
+        referenceId: round.periodCode.slice(0, 32),
+        description: `${round.title}: Pick #${sel} (Potential ₹${Math.round(potentialPayout)})`.slice(
+          0,
+          250
+        ),
+        status: "COMPLETED",
+        createdAt: serverTimestamp()
+      });
+
+      tx.set(doc(collection(db, "public_activity")), {
+        maskedId: maskArnId(String(uSnap.get("publicId") || ""), user.uid),
+        actionText: `placed ₹${stake} on ${round.title.replace(/@/g, "")} (${sel})`.slice(0, 120),
+        amountInr: stake,
+        category: "GAME",
+        createdAt: serverTimestamp()
+      });
     });
-
-    const entryRef = doc(collection(db, "game_entries"));
-    tx.set(entryRef, {
-      userId: user.uid,
-      roundId: round.id,
-      gameType: round.gameType,
-      market: round.market || round.gameType,
-      selection: sel,
-      stake,
-      potentialPayout,
-      status: "OPEN",
-      payout: 0,
-      createdAt: serverTimestamp()
-    });
-
-    tx.set(doc(collection(db, "transactions")), {
-      userId: user.uid,
-      type: "GAME_ENTRY",
-      walletBucket: useDep > 0 ? "DEPOSIT" : useWin > 0 ? "WINNING" : "BONUS",
-      amount: stake,
-      tdsAmount: 0,
-      netAmount: stake,
-      referenceId: round.periodCode.slice(0, 32),
-      description: `${round.title}: Pick #${sel} (Potential ₹${Math.round(potentialPayout)})`.slice(
-        0,
-        250
-      ),
-      status: "COMPLETED",
-      createdAt: serverTimestamp()
-    });
-
-    tx.set(doc(collection(db, "public_activity")), {
-      maskedId: maskArnId(String(uSnap.get("publicId") || ""), user.uid),
-      actionText: `placed ₹${stake} on ${round.title.replace(/@/g, "")} (${sel})`.slice(0, 120),
-      amountInr: stake,
-      category: "GAME",
-      createdAt: serverTimestamp()
-    });
-  });
+  } catch (err) {
+    throw new Error(formatAuthError(err));
+  }
 }
 
 export async function joinTournament(params: {
@@ -772,9 +892,9 @@ export async function joinTournament(params: {
     const nextPlayed = Number(uSnap.get("matchesPlayed") || 0) + 1;
 
     tx.update(userRef, {
-      depositBalance: Math.round((dep - useDep) * 100) / 100,
-      winningBalance: Math.round((win - useWin) * 100) / 100,
-      bonusBalance: Math.round((bon - maxBonusUse) * 100) / 100,
+      depositBalance: Math.max(0, Math.min(dep, Math.round((dep - useDep) * 100) / 100)),
+      winningBalance: Math.max(0, Math.min(win, Math.round((win - useWin) * 100) / 100)),
+      bonusBalance: Math.max(0, Math.min(bon, Math.round((bon - maxBonusUse) * 100) / 100)),
       xp: nextXp,
       matchesPlayed: nextPlayed,
       updatedAt: serverTimestamp()
@@ -998,7 +1118,7 @@ export async function submitWithdrawalRequest(params: {
     }
 
     tx.update(userRef, {
-      winningBalance: Math.round((winBal - grossAmount) * 100) / 100,
+      winningBalance: Math.max(0, Math.min(winBal, Math.round((winBal - grossAmount) * 100) / 100)),
       updatedAt: serverTimestamp()
     });
 
