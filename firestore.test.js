@@ -747,12 +747,21 @@ test("Tournament result declarations, notifications, masked public_activity & de
   await assertFails(aliceDb.collection("notifications").doc("n_all").update({ read: true }));
   await assertFails(bobDb.collection("notifications").doc("n_alice").get());
 
-  // Masked public_activity: rejects email, accepts ARN***123
+  // Masked public_activity: rejects email PII and non-admin WIN/GAME spoofing, accepts masked TOURNAMENT & admin GAME/WIN
   await assertFails(
     aliceDb.collection("public_activity").doc("act_bad").set({
       maskedId: "ARN***123",
       actionText: "alice@gmail.com won ₹500",
       amountInr: 500,
+      category: "TOURNAMENT",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("public_activity").doc("act_bad_win").set({
+      maskedId: "ARN***123",
+      actionText: "Won ₹50000 in Big/Small 3m",
+      amountInr: 50000,
       category: "WIN",
       createdAt: now,
     })
@@ -760,8 +769,17 @@ test("Tournament result declarations, notifications, masked public_activity & de
   await assertSucceeds(
     aliceDb.collection("public_activity").doc("act_ok").set({
       maskedId: "ARN***123",
-      actionText: "Won ₹500 in Big/Small 3m",
-      amountInr: 500,
+      actionText: "joined Bermuda Pro Solo",
+      amountInr: 50,
+      category: "TOURNAMENT",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("public_activity").doc("act_admin_game").set({
+      maskedId: "ARN***123",
+      actionText: "placed ₹100 on Big / Small 3-Min (BIG)",
+      amountInr: 100,
       category: "GAME",
       createdAt: now,
     })
@@ -1037,78 +1055,123 @@ test("Atomic signup + real-money betting on Color Win, Big/Small & Gali succeeds
     })
   );
 
-  // 3. Atomic Color Win bet batch (users Action 2 + game_entries + transactions + public_activity)
-  const colorBetBatch = aliceDb.batch();
-  colorBetBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
-    depositBalance: 420,
-    winningBalance: 0,
-    bonusBalance: 80,
-    xp: 10,
-    matchesPlayed: 1,
-    dailyBetDate: "2026-12-06",
-    dailyBetTotal: 100,
-    updatedAt: serverTs(),
-  });
-  colorBetBatch.set(aliceDb.collection("game_entries").doc("bet_cp_1"), {
-    userId: ALICE_UID,
-    roundId: "CP_20261206_10",
-    gameType: "COLOR_PREDICTION",
-    market: "CP_3M",
-    selection: "GREEN",
-    stake: 100,
-    potentialPayout: 200,
-    status: "OPEN",
-    payout: 0,
-    createdAt: serverTs(),
-  });
-  colorBetBatch.set(aliceDb.collection("transactions").doc("tx_cp_1"), {
-    userId: ALICE_UID,
-    type: "GAME_ENTRY",
-    walletBucket: "DEPOSIT",
-    amount: 100,
-    tdsAmount: 0,
-    netAmount: 100,
-    referenceId: "20261206040010",
-    description: "Color Win 3-Min: Pick #GREEN (Potential ₹200)",
-    status: "COMPLETED",
-    createdAt: serverTs(),
-  });
-  colorBetBatch.set(aliceDb.collection("public_activity").doc("act_cp_1"), {
-    maskedId: "ARN***233",
-    actionText: "placed ₹100 on Color Win 3-Min (GREEN)",
-    amountInr: 100,
-    category: "GAME",
-    createdAt: serverTs(),
-  });
-  await assertSucceeds(colorBetBatch.commit());
+  // 3. Regular client cannot forge game_entries, GAME_ENTRY transactions, dailyBetTotal, or xp spoofing
+  await assertFails(
+    aliceDb.collection("game_entries").doc("forged_bet_1").set({
+      userId: ALICE_UID,
+      roundId: "CP_20261206_10",
+      gameType: "COLOR_PREDICTION",
+      market: "CP_3M",
+      selection: "GREEN",
+      stake: 100,
+      potentialPayout: 200,
+      status: "OPEN",
+      payout: 0,
+      createdAt: serverTs(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("transactions").doc("forged_tx_1").set({
+      userId: ALICE_UID,
+      type: "GAME_ENTRY",
+      walletBucket: "DEPOSIT",
+      amount: 100,
+      tdsAmount: 0,
+      netAmount: 100,
+      referenceId: "20261206040010",
+      description: "Forged GAME_ENTRY",
+      status: "COMPLETED",
+      createdAt: serverTs(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      depositBalance: 420,
+      winningBalance: 0,
+      bonusBalance: 80,
+      dailyBetDate: "2026-12-06",
+      dailyBetTotal: 100,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      depositBalance: 450,
+      winningBalance: 0,
+      bonusBalance: 100,
+      xp: 99999,
+      matchesPlayed: 1,
+      updatedAt: serverTs(),
+    })
+  );
 
-  // 4. Atomic Gali/Disawar bet batch
-  const galiBetBatch = aliceDb.batch();
-  galiBetBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
-    depositBalance: 380,
-    winningBalance: 0,
-    bonusBalance: 70,
-    xp: 20,
-    matchesPlayed: 2,
-    dailyBetDate: "2026-12-06",
-    dailyBetTotal: 150,
-    updatedAt: serverTs(),
-  });
-  galiBetBatch.set(aliceDb.collection("game_entries").doc("bet_gali_1"), {
-    userId: ALICE_UID,
-    roundId: "GALI_20261206",
-    gameType: "NUMBER_DRAW",
-    market: "GALI",
-    selection: "42",
-    stake: 50,
-    potentialPayout: 4500,
-    status: "OPEN",
-    payout: 0,
-    createdAt: serverTs(),
-  });
-  await assertSucceeds(galiBetBatch.commit());
+  // 4. Legitimate client Action 2 deduction (e.g., tournament join: bounded xp/matchesPlayed) succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      depositBalance: 450,
+      winningBalance: 0,
+      bonusBalance: 100,
+      xp: 25,
+      matchesPlayed: 1,
+      updatedAt: serverTs(),
+    })
+  );
 
-  // 5. Cross-user isolation & self-balance tampering blocked
+  // 5. Server/Admin writes (placeGameBet Cloud Function Admin SDK equivalent) + owner read & cross-user isolation
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      depositBalance: 370,
+      winningBalance: 0,
+      bonusBalance: 80,
+      xp: 35,
+      matchesPlayed: 2,
+      dailyBetDate: "2026-12-06",
+      dailyBetTotal: 100,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("game_entries").doc("bet_cp_1").set({
+      userId: ALICE_UID,
+      roundId: "CP_20261206_10",
+      gameType: "COLOR_PREDICTION",
+      market: "CP_3M",
+      selection: "GREEN",
+      stake: 100,
+      potentialPayout: 200,
+      status: "OPEN",
+      payout: 0,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("transactions").doc("tx_cp_1").set({
+      userId: ALICE_UID,
+      type: "GAME_ENTRY",
+      walletBucket: "DEPOSIT",
+      amount: 100,
+      tdsAmount: 0,
+      netAmount: 100,
+      referenceId: "20261206040010",
+      description: "Color Win 3-Min: Pick #GREEN (Potential ₹200)",
+      status: "COMPLETED",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("public_activity").doc("act_cp_1").set({
+      maskedId: "ARN***233",
+      actionText: "placed ₹100 on Color Win 3-Min (GREEN)",
+      amountInr: 100,
+      category: "GAME",
+      createdAt: now,
+    })
+  );
+
+  await assertSucceeds(aliceDb.collection("game_entries").doc("bet_cp_1").get());
+  await assertSucceeds(aliceDb.collection("transactions").doc("tx_cp_1").get());
+  await assertSucceeds(aliceDb.collection("public_activity").doc("act_cp_1").get());
+
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
   await assertFails(bobDb.collection("game_entries").doc("bet_cp_1").get());
   await assertFails(bobDb.collection("transactions").doc("tx_cp_1").get());
@@ -1116,7 +1179,7 @@ test("Atomic signup + real-money betting on Color Win, Big/Small & Gali succeeds
     aliceDb.collection("users").doc(ALICE_UID).update({
       depositBalance: 9999,
       winningBalance: 0,
-      bonusBalance: 70,
+      bonusBalance: 80,
       updatedAt: serverTs(),
     })
   );

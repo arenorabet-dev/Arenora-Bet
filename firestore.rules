@@ -648,22 +648,20 @@ service cloud.firestore {
              d.get('profileLocked', false) == true
            )
          )) ||
-        // Action 2: Atomic Balance Deduction (bets, tournament entry, withdrawal)
-        (changed.hasOnly(['depositBalance', 'winningBalance', 'bonusBalance', 'xp', 'matchesPlayed', 'dailyBetDate', 'dailyBetTotal', 'updatedAt']) &&
+        // Action 2: Atomic Balance Deduction (tournament entry, withdrawal — mini-game bets run via placeGameBet Cloud Function)
+        (changed.hasOnly(['depositBalance', 'winningBalance', 'bonusBalance', 'xp', 'matchesPlayed', 'updatedAt']) &&
          d.depositBalance is number && d.depositBalance >= 0 && d.depositBalance <= e.depositBalance &&
          d.winningBalance is number && d.winningBalance >= 0 && d.winningBalance <= e.winningBalance &&
          d.bonusBalance is number && d.bonusBalance >= 0 && d.bonusBalance <= e.bonusBalance &&
-         (!('xp' in d) || (d.xp is number && d.xp >= 0)) &&
-         (!('matchesPlayed' in d) || (d.matchesPlayed is int && d.matchesPlayed >= 0)) &&
-         (!('dailyBetDate' in d) || (d.dailyBetDate is string && d.dailyBetDate.size() <= 16)) &&
-         (!('dailyBetTotal' in d) || (d.dailyBetTotal is number && d.dailyBetTotal >= 0))) ||
+         (!('xp' in d) || (d.xp is number && d.xp >= e.get('xp', 0) && d.xp <= e.get('xp', 0) + 50)) &&
+         (!('matchesPlayed' in d) || (d.matchesPlayed is int && d.matchesPlayed >= e.get('matchesPlayed', 0) && d.matchesPlayed <= e.get('matchesPlayed', 0) + 1))) ||
         // Action 3: Server-time gated Daily Reward or Promo Claim
         (changed.hasOnly(['bonusBalance', 'xp', 'coinsWon', 'updatedAt']) &&
          d.bonusBalance is number &&
          d.bonusBalance > e.bonusBalance &&
          d.bonusBalance <= e.bonusBalance + 1000 &&
-         (!('xp' in d) || (d.xp is number && d.xp >= 0)) &&
-         (!('coinsWon' in d) || (d.coinsWon is number && d.coinsWon >= 0)) &&
+         (!('xp' in d) || (d.xp is number && d.xp >= e.get('xp', 0) && d.xp <= e.get('xp', 0) + 50)) &&
+         (!('coinsWon' in d) || (d.coinsWon is number && d.coinsWon >= e.get('coinsWon', 0) && d.coinsWon <= e.get('coinsWon', 0) + 1000)) &&
          isValidBonusClaim(userId, d, e))
       );
     }
@@ -770,8 +768,9 @@ service cloud.firestore {
       allow create: if isValidId(txId) && isValidTransaction(incoming()) && (
         isAdmin() || (
           isVerifiedUser() &&
+          isNotBanned() &&
           incoming().userId == request.auth.uid &&
-          incoming().type in ['TOURNAMENT_ENTRY', 'GAME_ENTRY', 'WITHDRAWAL', 'DAILY_REWARD', 'TASK_REWARD', 'SPIN_WIN', 'QUIZ_WIN', 'PROMO_BONUS']
+          incoming().type in ['TOURNAMENT_ENTRY', 'WITHDRAWAL', 'DAILY_REWARD', 'TASK_REWARD', 'SPIN_WIN', 'QUIZ_WIN', 'PROMO_BONUS']
         )
       );
       allow update: if isAdmin() && isValidId(txId) && isValidTransaction(incoming()) &&
@@ -805,12 +804,7 @@ service cloud.firestore {
 
     match /game_entries/{entryId} {
       allow get, list: if (isVerifiedUser() || isAdmin()) && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(entryId) && isVerifiedUser() && isNotBanned() && isValidGameEntry(incoming()) &&
-        incoming().userId == request.auth.uid &&
-        incoming().status == 'OPEN' &&
-        incoming().payout == 0 &&
-        exists(/databases/$(database)/documents/game_rounds/$(incoming().roundId)) &&
-        get(/databases/$(database)/documents/game_rounds/$(incoming().roundId)).data.status == 'OPEN';
+      allow create: if isAdmin() && isValidId(entryId) && isValidGameEntry(incoming());
       allow update: if isAdmin() && isValidId(entryId) && isValidGameEntry(incoming()) &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt;
@@ -864,15 +858,21 @@ service cloud.firestore {
 
     match /public_activity/{actId} {
       allow get, list: if isSignedIn() || isAdmin();
-      allow create: if (isAdmin() || isSignedIn()) && isValidId(actId) &&
+      allow create: if isValidId(actId) &&
         incoming().keys().hasAll(['maskedId', 'actionText', 'amountInr', 'category', 'createdAt']) &&
         incoming().keys().hasOnly(['maskedId', 'actionText', 'amountInr', 'category', 'createdAt']) &&
         incoming().maskedId is string && incoming().maskedId.matches('^ARN\\*\\*\\*[0-9]{3}$') &&
         incoming().actionText is string && incoming().actionText.size() >= 2 && incoming().actionText.size() <= 120 &&
         !incoming().actionText.matches('.*@.*') &&
-        incoming().amountInr is number && incoming().amountInr >= 0 &&
+        incoming().amountInr is number && incoming().amountInr >= 0 && incoming().amountInr <= 100000 &&
         incoming().category in ['WIN', 'TOURNAMENT', 'GAME'] &&
-        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time && (
+          isAdmin() || (
+            isSignedIn() &&
+            isNotBanned() &&
+            incoming().category == 'TOURNAMENT'
+          )
+        );
       allow update, delete: if isAdmin();
     }
 

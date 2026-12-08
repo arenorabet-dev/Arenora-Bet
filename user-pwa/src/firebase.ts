@@ -21,9 +21,14 @@ export const FIRESTORE_DATABASE_ID = envVal(
   "ai-studio-android-arenora-891d625d-9f90-452c-a3fe-59115b766898"
 );
 
+export const PLACE_GAME_BET_URL = envVal(
+  import.meta.env.VITE_PLACE_GAME_BET_URL,
+  `https://us-central1-${firebaseConfig.projectId}.cloudfunctions.net/placeGameBet`
+);
+
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const functions = getFunctions(app);
+export const functions = getFunctions(app, "us-central1");
 export const storage = getStorage(app);
 export const db = initializeFirestore(
   app,

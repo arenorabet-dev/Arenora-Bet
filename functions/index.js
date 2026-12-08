@@ -1,4 +1,4 @@
-const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
@@ -301,7 +301,50 @@ async function settleRoundCore(roundId, { autoLeastPayout, winningOutcome, actor
   return chosenOutcomeResult;
 }
 
-exports.validateEmailMx = onCall(async (request) => {
+const STATIC_ALLOWED_ORIGINS = new Set(
+  String(process.env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
+
+function resolveCorsOrigin(originHeader) {
+  const origin = String(originHeader || "").trim();
+  if (!origin) return "*";
+  if (STATIC_ALLOWED_ORIGINS.has(origin)) return origin;
+  if (/^https:\/\/[a-z0-9.-]+\.netlify\.app$/i.test(origin)) return origin;
+  if (/^https:\/\/[a-z0-9.-]+\.(web\.app|firebaseapp\.com|github\.io|run\.app)$/i.test(origin)) {
+    return origin;
+  }
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return origin;
+  if (/^(capacitor|ionic):\/\/localhost$/i.test(origin)) return origin;
+  if (/^https:\/\/([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?$/i.test(origin)) return origin;
+  return "";
+}
+
+function applyCorsHeaders(req, res) {
+  const allowedOrigin = resolveCorsOrigin(req.headers?.origin);
+  if (allowedOrigin) {
+    res.set("Access-Control-Allow-Origin", allowedOrigin);
+    if (allowedOrigin !== "*") {
+      res.set("Vary", "Origin");
+    }
+  }
+  res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.set("Access-Control-Max-Age", "3600");
+  return allowedOrigin;
+}
+
+class HttpApiError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+exports.validateEmailMx = onCall({ region: "us-central1", cors: true }, async (request) => {
   const email = String(request.data?.email || "").trim().toLowerCase();
   const domain = email.split("@")[1];
   if (!domain || !domain.includes(".")) {
@@ -322,7 +365,7 @@ exports.validateEmailMx = onCall(async (request) => {
   }
 });
 
-exports.adminCreditOrRevokeReferral = onCall(async (request) => {
+exports.adminCreditOrRevokeReferral = onCall({ region: "us-central1", cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Authentication required.");
   }
@@ -442,7 +485,7 @@ exports.adminCreditOrRevokeReferral = onCall(async (request) => {
   return { success: true };
 });
 
-exports.adminSettleGameRound = onCall(async (request) => {
+exports.adminSettleGameRound = onCall({ region: "us-central1", cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Authentication required.");
   }
@@ -468,7 +511,7 @@ exports.adminSettleGameRound = onCall(async (request) => {
 });
 
 // Called by any authenticated client when the 3-minute countdown reaches 00:00
-exports.settleExpiredGameRounds = onCall(async (request) => {
+exports.settleExpiredGameRounds = onCall({ region: "us-central1", cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Authentication required.");
   }
@@ -509,7 +552,7 @@ exports.autoSettleScheduledCron = onSchedule("every 1 minutes", async () => {
   await ensureActive3MinLobbies(nowMs);
 });
 
-exports.ensureActiveGameLobbies = onCall(async (request) => {
+exports.ensureActiveGameLobbies = onCall({ region: "us-central1", cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Authentication required.");
   }
@@ -524,191 +567,271 @@ function maskArnIdForFeed(publicId, uid) {
   return `ARN***${(digits + "850").slice(-3)}`;
 }
 
-exports.placeGameBet = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Authentication required.");
-  }
-  const uid = request.auth.uid;
-  const roundId = String(request.data?.roundId || "").trim();
-  let selection = String(request.data?.selection || "").trim().toUpperCase();
-  const stake = Number(request.data?.stake);
+exports.placeGameBet = onRequest({ region: "us-central1", invoker: "public" }, async (req, res) => {
+  const allowedOrigin = applyCorsHeaders(req, res);
 
-  if (!roundId) {
-    throw new HttpsError("invalid-argument", "Round ID is required.");
-  }
-  if (!selection) {
-    throw new HttpsError("invalid-argument", "Select an option before placing your play.");
-  }
-  if (!Number.isFinite(stake) || stake <= 0) {
-    throw new HttpsError("invalid-argument", "Enter a valid INR bet amount.");
+  if (req.method === "OPTIONS") {
+    res.status(204).send("");
+    return;
   }
 
-  let resultEntryId = "";
-  let resultPayout = 0;
+  if (req.headers?.origin && !allowedOrigin) {
+    res.status(403).json({
+      error: "CORS_FORBIDDEN",
+      message: "Origin not allowed.",
+    });
+    return;
+  }
 
-  await db.runTransaction(async (tx) => {
-    const userRef = db.collection("users").doc(uid);
-    const roundRef = db.collection("game_rounds").doc(roundId);
-    const payCfgRef = db.collection("app_config").doc("payments");
-    const arenaCfgRef = db.collection("arena_config").doc("arena");
+  if (req.method !== "POST") {
+    res.status(405).json({
+      error: "METHOD_NOT_ALLOWED",
+      message: "Method not allowed. Use POST.",
+    });
+    return;
+  }
 
-    const [uSnap, rSnap, payCfgSnap, arenaCfgSnap] = await Promise.all([
-      tx.get(userRef),
-      tx.get(roundRef),
-      tx.get(payCfgRef),
-      tx.get(arenaCfgRef),
-    ]);
-
-    if (!uSnap.exists) {
-      throw new HttpsError("not-found", "User profile missing.");
-    }
-    const uData = uSnap.data() || {};
-    if (uData.accountStatus === "BANNED" || uData.status === "banned" || uData.isBanned === true) {
-      throw new HttpsError("permission-denied", "Account is blocked.");
-    }
-    if (!rSnap.exists) {
-      throw new HttpsError("not-found", "Round not found.");
-    }
-    const rData = rSnap.data() || {};
-    if (rData.status !== "OPEN") {
-      throw new HttpsError("failed-precondition", "This round is no longer open.");
-    }
-    const endsAtMillis = Number(rData.endsAtMillis || 0);
-    if (endsAtMillis > 0 && endsAtMillis - Date.now() <= 30000) {
-      throw new HttpsError("failed-precondition", "Plays locked for the final 30 seconds!");
+  try {
+    const authHeader = String(req.headers?.authorization || "").trim();
+    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+    const idToken = bearerMatch ? bearerMatch[1].trim() : "";
+    if (!idToken) {
+      throw new HttpApiError(401, "UNAUTHENTICATED", "Authentication required. Please sign in again.");
     }
 
-    const gameType = String(rData.gameType || "BIG_SMALL");
-    const payCfg = payCfgSnap.exists ? payCfgSnap.data() || {} : {};
-    const arenaCfg = arenaCfgSnap.exists ? arenaCfgSnap.data() || {} : {};
-    const miniGames = arenaCfg.miniGames || {};
+    let decoded;
+    try {
+      decoded = await adminAuth.verifyIdToken(idToken, true);
+    } catch {
+      throw new HttpApiError(401, "UNAUTHENTICATED", "Session expired or invalid. Please sign in again.");
+    }
 
-    if (gameType === "BIG_SMALL") {
-      if (payCfg.bigSmallEnabled === false || miniGames.bigSmall?.enabled === false) {
-        throw new HttpsError("failed-precondition", "Big / Small 3-Min is currently paused by admin.");
+    const uid = String(decoded.uid || "").trim();
+    if (!uid) {
+      throw new HttpApiError(401, "UNAUTHENTICATED", "Invalid user token.");
+    }
+
+    let body = req.body;
+    if (typeof body === "string") {
+      try {
+        body = JSON.parse(body);
+      } catch {
+        throw new HttpApiError(400, "INVALID_ARGUMENT", "Invalid JSON payload.");
       }
-      if (!["BIG", "SMALL"].includes(selection) && !/^[0-9]$/.test(selection)) {
-        throw new HttpsError("invalid-argument", "Invalid Big/Small selection.");
-      }
-    } else if (gameType === "COLOR_PREDICTION") {
-      if (payCfg.colorPredictionEnabled === false || miniGames.colorWin?.enabled === false) {
-        throw new HttpsError("failed-precondition", "Color Win 3-Min is currently paused by admin.");
-      }
-      if (!["GREEN", "RED", "VIOLET"].includes(selection) && !/^[0-9]$/.test(selection)) {
-        throw new HttpsError("invalid-argument", "Invalid Color Win selection.");
-      }
-    } else if (gameType === "NUMBER_DRAW") {
-      if (payCfg.numberDrawEnabled === false || miniGames.galiDisawar?.enabled === false) {
-        throw new HttpsError("failed-precondition", "Gali / Disawar is currently paused by admin.");
-      }
-      const digits = selection.replace(/\D/g, "");
-      if (digits.length < 1 || digits.length > 2) {
-        throw new HttpsError("invalid-argument", "Enter a 2-digit jodi (00–99).");
-      }
-      selection = digits.padStart(2, "0");
-    } else {
-      throw new HttpsError("invalid-argument", "Unsupported game type.");
+    }
+    if (!body || typeof body !== "object") {
+      body = {};
     }
 
-    const minStake = Number(rData.minStake || 10);
-    const maxStake = Number(rData.maxStake || 10000);
-    if (stake < minStake || stake > maxStake) {
-      throw new HttpsError("invalid-argument", `Amount must be between ₹${minStake} and ₹${maxStake}.`);
+    const roundId = String(body.roundId || "").trim();
+    let selection = String(body.selection || "").trim().toUpperCase();
+    const stake = Number(body.stake);
+
+    if (!roundId) {
+      throw new HttpApiError(400, "INVALID_ARGUMENT", "Round ID is required.");
+    }
+    if (!selection) {
+      throw new HttpApiError(400, "INVALID_ARGUMENT", "Select an option before placing your play.");
+    }
+    if (!Number.isFinite(stake) || stake <= 0) {
+      throw new HttpApiError(400, "INVALID_ARGUMENT", "Enter a valid INR bet amount.");
     }
 
-    const dailyLimit = Number(payCfg.dailyBetLimit || 25000);
-    const todayKey = getTodayIstDateKey();
-    const prevDate = String(uData.dailyBetDate || "");
-    const prevTotal = prevDate === todayKey ? Number(uData.dailyBetTotal || 0) : 0;
-    if (prevTotal + stake > dailyLimit) {
-      const remaining = Math.max(0, Math.floor(dailyLimit - prevTotal));
-      throw new HttpsError("failed-precondition", `Daily bet limit of ₹${dailyLimit} exceeded. Remaining today: ₹${remaining}.`);
-    }
+    let resultEntryId = "";
+    let resultPayout = 0;
+    let nextBalances = { depositBalance: 0, winningBalance: 0, bonusBalance: 0 };
 
-    let mult = Number(rData.payoutMultiplier || 1.95);
-    if (gameType === "BIG_SMALL") {
-      mult = /^[0-9]$/.test(selection) ? Number(rData.singleNumberMultiplier || 9.0) : 1.95;
-    } else if (gameType === "COLOR_PREDICTION") {
-      if (/^[0-9]$/.test(selection)) mult = Number(rData.singleNumberMultiplier || 9.0);
-      else if (selection === "VIOLET") mult = 4.5;
-      else mult = 2.0;
-    }
-    const potentialPayout = Math.round(stake * mult * 100) / 100;
+    await db.runTransaction(async (tx) => {
+      const userRef = db.collection("users").doc(uid);
+      const roundRef = db.collection("game_rounds").doc(roundId);
+      const payCfgRef = db.collection("app_config").doc("payments");
+      const arenaCfgRef = db.collection("arena_config").doc("arena");
 
-    const dep = Number(uData.depositBalance || 0);
-    const win = Number(uData.winningBalance || 0);
-    const bon = Number(uData.bonusBalance || 0);
+      const [uSnap, rSnap, payCfgSnap, arenaCfgSnap] = await Promise.all([
+        tx.get(userRef),
+        tx.get(roundRef),
+        tx.get(payCfgRef),
+        tx.get(arenaCfgRef),
+      ]);
 
-    const maxBonusUse = Math.min(bon, Math.floor(stake * 0.25));
-    let rem = stake - maxBonusUse;
-    const useDep = Math.min(dep, rem);
-    rem -= useDep;
-    const useWin = Math.min(win, rem);
-    rem -= useWin;
+      if (!uSnap.exists) {
+        throw new HttpApiError(404, "USER_NOT_FOUND", "User profile missing.");
+      }
+      const uData = uSnap.data() || {};
+      if (uData.accountStatus === "BANNED" || uData.status === "banned" || uData.isBanned === true) {
+        throw new HttpApiError(403, "ACCOUNT_SUSPENDED", "Account suspended. Contact Arenora Support.");
+      }
+      if (!rSnap.exists) {
+        throw new HttpApiError(404, "ROUND_NOT_FOUND", "Round not found.");
+      }
+      const rData = rSnap.data() || {};
+      if (rData.status !== "OPEN") {
+        throw new HttpApiError(400, "ROUND_CLOSED", "Round closed. This round is no longer open.");
+      }
+      const endsAtMillis = Number(rData.endsAtMillis || 0);
+      if (endsAtMillis > 0 && endsAtMillis - Date.now() <= 30000) {
+        throw new HttpApiError(400, "ROUND_CLOSED", "Round closed for the final 30 seconds!");
+      }
 
-    if (rem > 0.001) {
-      throw new HttpsError("failed-precondition", "Insufficient INR balance. Deposit via UPI/Crypto in Wallet.");
-    }
+      const gameType = String(rData.gameType || "BIG_SMALL");
+      const payCfg = payCfgSnap.exists ? payCfgSnap.data() || {} : {};
+      const arenaCfg = arenaCfgSnap.exists ? arenaCfgSnap.data() || {} : {};
+      const miniGames = arenaCfg.miniGames || {};
 
-    const nextDep = Math.max(0, Math.min(dep, Math.round((dep - useDep) * 100) / 100));
-    const nextWin = Math.max(0, Math.min(win, Math.round((win - useWin) * 100) / 100));
-    const nextBon = Math.max(0, Math.min(bon, Math.round((bon - maxBonusUse) * 100) / 100));
+      if (gameType === "BIG_SMALL") {
+        if (payCfg.bigSmallEnabled === false || miniGames.bigSmall?.enabled === false) {
+          throw new HttpApiError(400, "GAME_PAUSED", "Big / Small 3-Min is currently paused by admin.");
+        }
+        if (!["BIG", "SMALL"].includes(selection) && !/^[0-9]$/.test(selection)) {
+          throw new HttpApiError(400, "INVALID_SELECTION", "Invalid Big/Small selection.");
+        }
+      } else if (gameType === "COLOR_PREDICTION") {
+        if (payCfg.colorPredictionEnabled === false || miniGames.colorWin?.enabled === false) {
+          throw new HttpApiError(400, "GAME_PAUSED", "Color Win 3-Min is currently paused by admin.");
+        }
+        if (!["GREEN", "RED", "VIOLET"].includes(selection) && !/^[0-9]$/.test(selection)) {
+          throw new HttpApiError(400, "INVALID_SELECTION", "Invalid Color Win selection.");
+        }
+      } else if (gameType === "NUMBER_DRAW") {
+        if (payCfg.numberDrawEnabled === false || miniGames.galiDisawar?.enabled === false) {
+          throw new HttpApiError(400, "GAME_PAUSED", "Gali / Disawar is currently paused by admin.");
+        }
+        const digits = selection.replace(/\D/g, "");
+        if (digits.length < 1 || digits.length > 2) {
+          throw new HttpApiError(400, "INVALID_SELECTION", "Enter a 2-digit jodi (00–99).");
+        }
+        selection = digits.padStart(2, "0");
+      } else {
+        throw new HttpApiError(400, "UNSUPPORTED_GAME", "Unsupported game type.");
+      }
 
-    tx.update(userRef, {
-      depositBalance: nextDep,
-      winningBalance: nextWin,
-      bonusBalance: nextBon,
-      xp: Number(uData.xp || 0) + 10,
-      matchesPlayed: Number(uData.matchesPlayed || 0) + 1,
-      dailyBetDate: todayKey,
-      dailyBetTotal: Math.round((prevTotal + stake) * 100) / 100,
-      updatedAt: FieldValue.serverTimestamp(),
+      const minStake = Number(rData.minStake || 10);
+      const maxStake = Number(rData.maxStake || 10000);
+      if (stake < minStake || stake > maxStake) {
+        throw new HttpApiError(400, "INVALID_STAKE", `Amount must be between ₹${minStake} and ₹${maxStake}.`);
+      }
+
+      const dailyLimit = Number(payCfg.dailyBetLimit || 25000);
+      const todayKey = getTodayIstDateKey();
+      const prevDate = String(uData.dailyBetDate || "");
+      const prevTotal = prevDate === todayKey ? Number(uData.dailyBetTotal || 0) : 0;
+      if (prevTotal + stake > dailyLimit) {
+        const remaining = Math.max(0, Math.floor(dailyLimit - prevTotal));
+        throw new HttpApiError(
+          400,
+          "BET_LIMIT_EXCEEDED",
+          `Bet limit exceeded: daily limit is ₹${dailyLimit}. Remaining today: ₹${remaining}.`
+        );
+      }
+
+      let mult = Number(rData.payoutMultiplier || 1.95);
+      if (gameType === "BIG_SMALL") {
+        mult = /^[0-9]$/.test(selection) ? Number(rData.singleNumberMultiplier || 9.0) : 1.95;
+      } else if (gameType === "COLOR_PREDICTION") {
+        if (/^[0-9]$/.test(selection)) mult = Number(rData.singleNumberMultiplier || 9.0);
+        else if (selection === "VIOLET") mult = 4.5;
+        else mult = 2.0;
+      }
+      const potentialPayout = Math.round(stake * mult * 100) / 100;
+
+      const dep = Number(uData.depositBalance || 0);
+      const win = Number(uData.winningBalance || 0);
+      const bon = Number(uData.bonusBalance || 0);
+
+      const maxBonusUse = Math.min(bon, Math.floor(stake * 0.25));
+      let rem = stake - maxBonusUse;
+      const useDep = Math.min(dep, rem);
+      rem -= useDep;
+      const useWin = Math.min(win, rem);
+      rem -= useWin;
+
+      if (rem > 0.001) {
+        throw new HttpApiError(
+          400,
+          "INSUFFICIENT_BALANCE",
+          "Insufficient balance. Deposit INR via UPI/Crypto in Wallet."
+        );
+      }
+
+      const nextDep = Math.max(0, Math.min(dep, Math.round((dep - useDep) * 100) / 100));
+      const nextWin = Math.max(0, Math.min(win, Math.round((win - useWin) * 100) / 100));
+      const nextBon = Math.max(0, Math.min(bon, Math.round((bon - maxBonusUse) * 100) / 100));
+      nextBalances = { depositBalance: nextDep, winningBalance: nextWin, bonusBalance: nextBon };
+
+      tx.update(userRef, {
+        depositBalance: nextDep,
+        winningBalance: nextWin,
+        bonusBalance: nextBon,
+        xp: Number(uData.xp || 0) + 10,
+        matchesPlayed: Number(uData.matchesPlayed || 0) + 1,
+        dailyBetDate: todayKey,
+        dailyBetTotal: Math.round((prevTotal + stake) * 100) / 100,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      const entryRef = db.collection("game_entries").doc();
+      resultEntryId = entryRef.id;
+      resultPayout = potentialPayout;
+
+      tx.set(entryRef, {
+        userId: uid,
+        roundId,
+        gameType,
+        market: String(rData.market || gameType),
+        selection,
+        stake,
+        potentialPayout,
+        status: "OPEN",
+        payout: 0,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      tx.set(db.collection("transactions").doc(), {
+        userId: uid,
+        type: "GAME_ENTRY",
+        walletBucket: useDep > 0 ? "DEPOSIT" : useWin > 0 ? "WINNING" : "BONUS",
+        amount: stake,
+        tdsAmount: 0,
+        netAmount: stake,
+        referenceId: String(rData.periodCode || roundId).slice(0, 32),
+        description: `${String(rData.title || gameType)}: Pick #${selection} (Potential ₹${Math.round(potentialPayout)})`.slice(0, 250),
+        status: "COMPLETED",
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      tx.set(db.collection("public_activity").doc(), {
+        maskedId: maskArnIdForFeed(uData.publicId, uid),
+        actionText: `placed ₹${stake} on ${String(rData.title || gameType).replace(/@/g, "")} (${selection})`.slice(0, 120),
+        amountInr: stake,
+        category: "GAME",
+        createdAt: FieldValue.serverTimestamp(),
+      });
     });
 
-    const entryRef = db.collection("game_entries").doc();
-    resultEntryId = entryRef.id;
-    resultPayout = potentialPayout;
-
-    tx.set(entryRef, {
-      userId: uid,
+    res.status(200).json({
+      success: true,
+      entryId: resultEntryId,
       roundId,
-      gameType,
-      market: String(rData.market || gameType),
       selection,
       stake,
-      potentialPayout,
-      status: "OPEN",
-      payout: 0,
-      createdAt: FieldValue.serverTimestamp(),
+      potentialPayout: resultPayout,
+      balances: nextBalances,
     });
-
-    tx.set(db.collection("transactions").doc(), {
-      userId: uid,
-      type: "GAME_ENTRY",
-      walletBucket: useDep > 0 ? "DEPOSIT" : useWin > 0 ? "WINNING" : "BONUS",
-      amount: stake,
-      tdsAmount: 0,
-      netAmount: stake,
-      referenceId: String(rData.periodCode || roundId).slice(0, 32),
-      description: `${String(rData.title || gameType)}: Pick #${selection} (Potential ₹${Math.round(potentialPayout)})`.slice(0, 250),
-      status: "COMPLETED",
-      createdAt: FieldValue.serverTimestamp(),
+  } catch (err) {
+    if (err instanceof HttpApiError) {
+      res.status(err.status).json({ error: err.code, message: err.message });
+      return;
+    }
+    console.error("placeGameBet failed:", err);
+    res.status(500).json({
+      error: "INTERNAL",
+      message: "Could not process bet right now. Please try again.",
     });
-
-    tx.set(db.collection("public_activity").doc(), {
-      maskedId: maskArnIdForFeed(uData.publicId, uid),
-      actionText: `placed ₹${stake} on ${String(rData.title || gameType).replace(/@/g, "")} (${selection})`.slice(0, 120),
-      amountInr: stake,
-      category: "GAME",
-      createdAt: FieldValue.serverTimestamp(),
-    });
-  });
-
-  return { success: true, entryId: resultEntryId, potentialPayout: resultPayout };
+  }
 });
 
 // Admin-only user management (Block/Unblock, Password Reset, Balance Edit, Bonus Grant, Full User Delete)
-exports.adminManageUser = onCall(async (request) => {
+exports.adminManageUser = onCall({ region: "us-central1", cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Authentication required.");
   }

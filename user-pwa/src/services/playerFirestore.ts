@@ -16,7 +16,7 @@ import {
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { getDownloadURL, ref as storageRef, uploadBytes } from "firebase/storage";
-import { auth, db, functions, storage } from "../firebase";
+import { auth, db, functions, PLACE_GAME_BET_URL, storage } from "../firebase";
 import {
   AppConfig,
   GameRound,
@@ -693,151 +693,97 @@ export async function ensureLiveLobbiesAndSettle() {
   }
 }
 
+function mapBetApiError(status: number, codeRaw?: string, msgRaw?: string): string {
+  const code = String(codeRaw || "").toUpperCase();
+  const msg = String(msgRaw || "").trim();
+
+  if (code === "INSUFFICIENT_BALANCE") {
+    return msg || "Insufficient balance. Deposit INR via UPI/Crypto in Wallet.";
+  }
+  if (code === "BET_LIMIT_EXCEEDED") {
+    return msg || "Bet limit exceeded for today.";
+  }
+  if (code === "ROUND_CLOSED" || code === "ROUND_LOCKED") {
+    return msg || "Round closed. Please wait for the next round.";
+  }
+  if (code === "ACCOUNT_SUSPENDED" || status === 403) {
+    return msg || "Account suspended. Contact Arenora Support.";
+  }
+  if (code === "UNAUTHENTICATED" || status === 401) {
+    return msg || "Session expired. Please sign in again.";
+  }
+  if (code === "ROUND_NOT_FOUND" || status === 404) {
+    return msg || "Round not found or expired. Syncing next live round.";
+  }
+  return msg || "Could not place bet right now. Please try again.";
+}
+
 export async function placeGameEntry(params: {
   round: GameRound;
   selection: string;
   stake: number;
-}) {
+}): Promise<{ entryId: string; potentialPayout: number }> {
   const user = requireUser();
   const { round, stake } = params;
   const sel = params.selection.trim().toUpperCase();
 
   if (!sel) throw new Error("Select an option before placing your play.");
-  if (round.status !== "OPEN") throw new Error("This round is already closed.");
+  if (round.status !== "OPEN") throw new Error("Round closed. This round is already closed.");
   if (round.endsAtMillis && round.endsAtMillis > 0) {
     const remMs = round.endsAtMillis - Date.now();
     if (remMs <= 30000) {
-      throw new Error("Plays locked for the final 30 seconds!");
+      throw new Error("Round closed for the final 30 seconds!");
     }
   }
-  if (stake < round.minStake || stake > round.maxStake) {
+  if (!Number.isFinite(stake) || stake < round.minStake || stake > round.maxStake) {
     throw new Error(`Amount must be between ₹${round.minStake} and ₹${round.maxStake}.`);
   }
 
-  let mult = round.payoutMultiplier;
-  if (round.gameType === "BIG_SMALL") {
-    mult = /^[0-9]$/.test(sel) ? round.singleNumberMultiplier || 9.0 : 1.95;
-  } else if (round.gameType === "COLOR_PREDICTION") {
-    if (/^[0-9]$/.test(sel)) mult = round.singleNumberMultiplier || 9.0;
-    else if (sel === "VIOLET") mult = 4.5;
-    else mult = 2.0;
-  }
-  const potentialPayout = Math.round(stake * mult * 100) / 100;
-
-  // Primary path: trusted server-side Firebase Cloud Function transaction
+  let idToken = "";
   try {
-    const placeFn = httpsCallable<
-      { roundId: string; selection: string; stake: number },
-      { success: boolean; entryId: string; potentialPayout: number }
-    >(functions, "placeGameBet");
-    await placeFn({ roundId: round.id, selection: sel, stake });
-    return;
-  } catch (err: unknown) {
-    const code = String((err as { code?: string })?.code || "").toLowerCase();
-    const shouldFallback =
-      code.includes("not-found") ||
-      code.includes("unimplemented") ||
-      code.includes("unavailable") ||
-      code.includes("internal");
-    if (!shouldFallback) {
-      throw new Error(formatAuthError(err));
-    }
-  }
-
-  try {
-    await runTransaction(db, async (tx) => {
-      const userRef = doc(db, "users", user.uid);
-      const roundRef = doc(db, "game_rounds", round.id);
-      const cfgRef = doc(db, "app_config", "payments");
-      const uSnap = await tx.get(userRef);
-      const rSnap = await tx.get(roundRef);
-      const cfgSnap = await tx.get(cfgRef);
-
-      if (!uSnap.exists()) throw new Error("User profile missing.");
-      if (uSnap.get("accountStatus") === "BANNED") throw new Error("Account is blocked.");
-      if (!rSnap.exists() || rSnap.get("status") !== "OPEN") throw new Error("Round is no longer open.");
-
-      const dailyLimit = cfgSnap.exists() ? Number(cfgSnap.get("dailyBetLimit") || 25000) : 25000;
-      const todayKey = getTodayIstKey();
-      const prevDate = String(uSnap.get("dailyBetDate") || "");
-      const prevTotal = prevDate === todayKey ? Number(uSnap.get("dailyBetTotal") || 0) : 0;
-      if (prevTotal + stake > dailyLimit) {
-        const remaining = Math.max(0, Math.floor(dailyLimit - prevTotal));
-        throw new Error(
-          `Daily bet limit of ₹${dailyLimit} exceeded. Remaining today: ₹${remaining}.`
-        );
-      }
-
-      const dep = Number(uSnap.get("depositBalance") || 0);
-      const win = Number(uSnap.get("winningBalance") || 0);
-      const bon = Number(uSnap.get("bonusBalance") || 0);
-
-      const maxBonusUse = Math.min(bon, Math.floor(stake * 0.25));
-      let rem = stake - maxBonusUse;
-      const useDep = Math.min(dep, rem);
-      rem -= useDep;
-      const useWin = Math.min(win, rem);
-      rem -= useWin;
-
-      if (rem > 0.001) {
-        throw new Error("Insufficient INR balance. Deposit via UPI/Crypto in Wallet.");
-      }
-
-      const nextXp = Number(uSnap.get("xp") || 0) + 10;
-      const nextPlayed = Number(uSnap.get("matchesPlayed") || 0) + 1;
-
-      tx.update(userRef, {
-        depositBalance: Math.max(0, Math.min(dep, Math.round((dep - useDep) * 100) / 100)),
-        winningBalance: Math.max(0, Math.min(win, Math.round((win - useWin) * 100) / 100)),
-        bonusBalance: Math.max(0, Math.min(bon, Math.round((bon - maxBonusUse) * 100) / 100)),
-        xp: nextXp,
-        matchesPlayed: nextPlayed,
-        dailyBetDate: todayKey,
-        dailyBetTotal: Math.round((prevTotal + stake) * 100) / 100,
-        updatedAt: serverTimestamp()
-      });
-
-      const entryRef = doc(collection(db, "game_entries"));
-      tx.set(entryRef, {
-        userId: user.uid,
-        roundId: round.id,
-        gameType: round.gameType,
-        market: round.market || round.gameType,
-        selection: sel,
-        stake,
-        potentialPayout,
-        status: "OPEN",
-        payout: 0,
-        createdAt: serverTimestamp()
-      });
-
-      tx.set(doc(collection(db, "transactions")), {
-        userId: user.uid,
-        type: "GAME_ENTRY",
-        walletBucket: useDep > 0 ? "DEPOSIT" : useWin > 0 ? "WINNING" : "BONUS",
-        amount: stake,
-        tdsAmount: 0,
-        netAmount: stake,
-        referenceId: round.periodCode.slice(0, 32),
-        description: `${round.title}: Pick #${sel} (Potential ₹${Math.round(potentialPayout)})`.slice(
-          0,
-          250
-        ),
-        status: "COMPLETED",
-        createdAt: serverTimestamp()
-      });
-
-      tx.set(doc(collection(db, "public_activity")), {
-        maskedId: maskArnId(String(uSnap.get("publicId") || ""), user.uid),
-        actionText: `placed ₹${stake} on ${round.title.replace(/@/g, "")} (${sel})`.slice(0, 120),
-        amountInr: stake,
-        category: "GAME",
-        createdAt: serverTimestamp()
-      });
-    });
+    idToken = await user.getIdToken();
   } catch (err) {
     throw new Error(formatAuthError(err));
   }
+
+  let response: Response;
+  try {
+    response = await fetch(PLACE_GAME_BET_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`
+      },
+      body: JSON.stringify({
+        roundId: round.id,
+        selection: sel,
+        stake
+      })
+    });
+  } catch {
+    throw new Error(
+      "Unable to reach bet server right now. Check your connection or ensure placeGameBet Cloud Function is deployed."
+    );
+  }
+
+  const payload = (await response.json().catch(() => null)) as
+    | {
+        success?: boolean;
+        entryId?: string;
+        potentialPayout?: number;
+        error?: string;
+        message?: string;
+      }
+    | null;
+
+  if (!response.ok || !payload?.success) {
+    throw new Error(mapBetApiError(response.status, payload?.error, payload?.message));
+  }
+
+  return {
+    entryId: String(payload.entryId || ""),
+    potentialPayout: Number(payload.potentialPayout || 0)
+  };
 }
 
 export async function joinTournament(params: {
@@ -924,7 +870,7 @@ export async function joinTournament(params: {
 
     tx.set(doc(collection(db, "public_activity")), {
       maskedId: maskArnId(String(uSnap.get("publicId") || ""), user.uid),
-      actionText: `joined ${t.title}`.slice(0, 120),
+      actionText: `joined ${t.title.replace(/@/g, "")}`.slice(0, 120),
       amountInr: fee,
       category: "TOURNAMENT",
       createdAt: serverTimestamp()
