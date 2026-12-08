@@ -461,21 +461,10 @@ service cloud.firestore {
         incoming().status == 'PENDING' &&
         incoming().qualifyingAmount == 0 &&
         incoming().rewardAmountInr == 0;
-      allow update: if isValidId(referralId) && isValidReferral(incoming()) &&
+      allow update: if isAdmin() && isValidId(referralId) && isValidReferral(incoming()) &&
         incoming().referrerId == existing().referrerId &&
         incoming().referredId == existing().referredId &&
-        incoming().createdAt == existing().createdAt && (
-          isAdmin() || (
-            isVerifiedUser() &&
-            existing().referredId == request.auth.uid &&
-            incoming().rewardAmountInr == 0 && (
-              (existing().status == 'PENDING' && incoming().status == 'VERIFIED' &&
-               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedAt'])) ||
-              (existing().status == 'VERIFIED' && incoming().status == 'QUALIFIED' &&
-               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'qualifyingAmount', 'qualifiedAt']))
-            )
-          )
-        );
+        incoming().createdAt == existing().createdAt;
       allow delete: if false;
     }
 
@@ -506,32 +495,14 @@ service cloud.firestore {
     match /promo_codes/{code} {
       allow get, list: if isVerifiedUser() || isAdmin();
       allow create: if isAdmin() && isValidId(code) && isValidPromoCode(incoming());
-      allow update: if isValidId(code) && isValidPromoCode(incoming()) && (
-        isAdmin() || (
-          isSignedIn() &&
-          existing().active == true &&
-          existing().usedCount < existing().maxUses &&
-          incoming().usedCount == existing().usedCount + 1 &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['usedCount']) &&
-          getAfter(/databases/$(database)/documents/promo_claims/$(code + '_' + request.auth.uid)).data.userId == request.auth.uid
-        )
-      );
+      allow update: if isAdmin() && isValidId(code) && isValidPromoCode(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isAdmin() && isValidId(code);
     }
 
     match /promo_claims/{claimId} {
       allow get: if isSignedIn() && (claimId.matches('^.*_' + request.auth.uid + '$') || isAdmin());
       allow list: if isAdmin();
-      allow create: if isSignedIn() && isValidId(claimId) &&
-        incoming().keys().hasAll(['userId', 'code', 'bonusCoins', 'claimedAt']) &&
-        incoming().keys().hasOnly(['userId', 'code', 'bonusCoins', 'claimedAt']) &&
-        incoming().userId == request.auth.uid &&
-        claimId == incoming().code + '_' + request.auth.uid &&
-        exists(/databases/$(database)/documents/promo_codes/$(incoming().code)) &&
-        get(/databases/$(database)/documents/promo_codes/$(incoming().code)).data.active == true &&
-        incoming().bonusCoins is number && incoming().bonusCoins > 0 && incoming().bonusCoins <= 1000 &&
-        incoming().claimedAt == request.time;
-      allow update, delete: if isAdmin();
+      allow create, update, delete: if isAdmin();
     }
 
     match /arena_config/{configId} {
@@ -539,78 +510,58 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin() && isValidId(configId);
     }
 
-    function isValidRewardClaimCreate() {
-      let d = incoming();
-      return d.keys().hasAll(['userId', 'lastClaimType', 'lastCoins', 'lastClaimedAt', 'streak']) &&
-        d.keys().hasOnly(['userId', 'lastClaimType', 'lastCoins', 'lastClaimedAt', 'streak', 'lastDailyAt', 'lastSpinAt', 'lastQuizAt', 'lastPromoCode']) &&
-        d.userId == request.auth.uid &&
-        d.lastClaimedAt == request.time &&
-        d.streak is int && d.streak >= 1 &&
-        d.lastCoins is number && d.lastCoins > 0 && d.lastCoins <= 1000 &&
-        (
-          (d.lastClaimType == 'DAILY' && d.lastCoins <= 250 && d.lastDailyAt == request.time) ||
-          (d.lastClaimType == 'SPIN' && d.lastCoins <= 500 && d.lastSpinAt == request.time) ||
-          (d.lastClaimType == 'QUIZ' && d.lastCoins <= 200 && d.lastQuizAt == request.time) ||
-          (d.lastClaimType == 'PROMO' && d.lastPromoCode is string &&
-           getAfter(/databases/$(database)/documents/promo_claims/$(d.lastPromoCode + '_' + request.auth.uid)).data.userId == request.auth.uid)
-        );
-    }
-
-    function isValidRewardClaimUpdate() {
-      let d = incoming();
-      let e = existing();
-      return d.keys().hasAll(['userId', 'lastClaimType', 'lastCoins', 'lastClaimedAt', 'streak']) &&
-        d.keys().hasOnly(['userId', 'lastClaimType', 'lastCoins', 'lastClaimedAt', 'streak', 'lastDailyAt', 'lastSpinAt', 'lastQuizAt', 'lastPromoCode']) &&
-        d.userId == e.userId &&
-        d.lastClaimedAt == request.time &&
-        d.streak is int && d.streak >= 1 &&
-        d.lastCoins is number && d.lastCoins > 0 && d.lastCoins <= 1000 &&
-        (
-          (d.lastClaimType == 'DAILY' && d.lastCoins <= 250 && d.lastDailyAt == request.time &&
-           (!('lastDailyAt' in e) || request.time >= e.lastDailyAt + duration.value(20, 'h'))) ||
-          (d.lastClaimType == 'SPIN' && d.lastCoins <= 500 && d.lastSpinAt == request.time &&
-           (!('lastSpinAt' in e) || request.time >= e.lastSpinAt + duration.value(6, 'h'))) ||
-          (d.lastClaimType == 'QUIZ' && d.lastCoins <= 200 && d.lastQuizAt == request.time &&
-           (!('lastQuizAt' in e) || request.time >= e.lastQuizAt + duration.value(1, 'h'))) ||
-          (d.lastClaimType == 'PROMO' && d.lastPromoCode is string &&
-           getAfter(/databases/$(database)/documents/promo_claims/$(d.lastPromoCode + '_' + request.auth.uid)).data.userId == request.auth.uid)
-        );
-    }
-
     match /reward_claims/{userId} {
       allow get: if isOwner(userId) || isAdmin();
-      allow list: if isAdmin();
-      allow create: if isOwner(userId) && isValidId(userId) && isValidRewardClaimCreate();
-      allow update: if isOwner(userId) && isValidId(userId) && isValidRewardClaimUpdate();
-      allow delete: if isAdmin();
+      allow list, create, update, delete: if isAdmin();
+    }
+
+    function isValidLeaderboardDoc(d) {
+      return d.keys().hasAll(['userId', 'name', 'xp', 'level', 'matchesPlayed', 'matchesWon', 'coinsWon', 'updatedAt']) &&
+        d.keys().hasOnly(['userId', 'publicId', 'name', 'avatarUrl', 'ign', 'ffUid', 'xp', 'level', 'matchesPlayed', 'matchesWon', 'totalKills', 'coinsWon', 'weeklyWinnings', 'weeklyKills', 'weekKey', 'updatedAt']) &&
+        (!('publicId' in d) || (d.publicId is string && d.publicId.matches('^ARN[0-9]{6}$'))) &&
+        d.name is string && d.name.size() >= 1 && d.name.size() <= 80 &&
+        (!('avatarUrl' in d) || (d.avatarUrl is string && d.avatarUrl.size() <= 300000)) &&
+        d.xp is number && d.xp >= 0 &&
+        d.level is int && d.level >= 1 &&
+        d.matchesPlayed is int && d.matchesPlayed >= 0 &&
+        d.matchesWon is int && d.matchesWon >= 0 &&
+        (!('totalKills' in d) || (d.totalKills is int && d.totalKills >= 0)) &&
+        d.coinsWon is number && d.coinsWon >= 0 &&
+        (!('weeklyWinnings' in d) || (d.weeklyWinnings is number && d.weeklyWinnings >= 0)) &&
+        (!('weeklyKills' in d) || (d.weeklyKills is int && d.weeklyKills >= 0)) &&
+        (!('weekKey' in d) || (d.weekKey is string && d.weekKey.size() <= 20)) &&
+        d.updatedAt is timestamp && d.updatedAt <= request.time;
     }
 
     match /leaderboard/{userId} {
       allow get, list: if isSignedIn() || isAdmin();
-      allow create, update: if (isOwner(userId) || isAdmin()) && isValidId(userId) &&
-        incoming().keys().hasAll(['userId', 'name', 'xp', 'level', 'matchesPlayed', 'matchesWon', 'coinsWon', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'publicId', 'name', 'avatarUrl', 'ign', 'ffUid', 'xp', 'level', 'matchesPlayed', 'matchesWon', 'totalKills', 'coinsWon', 'weeklyWinnings', 'weeklyKills', 'weekKey', 'updatedAt']) &&
-        incoming().userId == userId &&
-        (!('publicId' in incoming()) || (incoming().publicId is string && incoming().publicId.matches('^ARN[0-9]{6}$'))) &&
-        incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80 &&
-        (!('avatarUrl' in incoming()) || (incoming().avatarUrl is string && incoming().avatarUrl.size() <= 300000)) &&
-        incoming().xp is number && incoming().xp >= 0 &&
-        incoming().level is int && incoming().level >= 1 &&
-        incoming().matchesPlayed is int && incoming().matchesPlayed >= 0 &&
-        incoming().matchesWon is int && incoming().matchesWon >= 0 &&
-        (!('totalKills' in incoming()) || (incoming().totalKills is int && incoming().totalKills >= 0)) &&
-        incoming().coinsWon is number && incoming().coinsWon >= 0 &&
-        (!('weeklyWinnings' in incoming()) || (incoming().weeklyWinnings is number && incoming().weeklyWinnings >= 0)) &&
-        (!('weeklyKills' in incoming()) || (incoming().weeklyKills is int && incoming().weeklyKills >= 0)) &&
-        (!('weekKey' in incoming()) || (incoming().weekKey is string && incoming().weekKey.size() <= 20)) &&
-        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow create: if isValidId(userId) && isValidLeaderboardDoc(incoming()) && incoming().userId == userId && (
+        isAdmin() || (
+          isOwner(userId) &&
+          incoming().xp == 0 &&
+          incoming().level == 1 &&
+          incoming().matchesPlayed == 0 &&
+          incoming().matchesWon == 0 &&
+          incoming().coinsWon == 0 &&
+          incoming().get('totalKills', 0) == 0 &&
+          incoming().get('weeklyWinnings', 0) == 0 &&
+          incoming().get('weeklyKills', 0) == 0
+        )
+      );
+      allow update: if isValidId(userId) && isValidLeaderboardDoc(incoming()) && incoming().userId == userId && (
+        isAdmin() || (
+          isOwner(userId) &&
+          incoming().xp == existing().xp &&
+          incoming().level == existing().level &&
+          incoming().matchesPlayed == existing().matchesPlayed &&
+          incoming().matchesWon == existing().matchesWon &&
+          incoming().coinsWon == existing().coinsWon &&
+          incoming().get('totalKills', 0) == existing().get('totalKills', 0) &&
+          incoming().get('weeklyWinnings', 0) == existing().get('weeklyWinnings', 0) &&
+          incoming().get('weeklyKills', 0) == existing().get('weeklyKills', 0)
+        )
+      );
       allow delete: if isAdmin();
-    }
-
-    function isValidBonusClaim(userId, d, e) {
-      let claim = getAfter(/databases/$(database)/documents/reward_claims/$(userId)).data;
-      return claim.lastClaimedAt == request.time &&
-        d.bonusBalance == e.bonusBalance + claim.lastCoins;
     }
 
     function isValidUserSelfBase(userId, d, e) {
@@ -629,41 +580,25 @@ service cloud.firestore {
 
     function isValidUserSelfAction(userId, d, e) {
       let changed = d.diff(e).affectedKeys();
-      return isValidUserSelfBase(userId, d, e) && (
-        // Action 1: Profile, Avatar & Gaming Identity Update
-        (changed.hasOnly(['name', 'phone', 'avatarUrl', 'publicId', 'savedUpiId', 'savedBankAccount', 'savedBankIfsc', 'ffIgn', 'ffUid', 'favoriteTournaments', 'profileLocked', 'updatedAt']) &&
-         d.name is string && d.name.size() >= 2 && d.name.size() <= 80 &&
-         d.phone is string && d.phone.size() <= 24 &&
-         (!('avatarUrl' in d) || (d.avatarUrl is string && d.avatarUrl.size() <= 300000)) &&
-         (!('favoriteTournaments' in d) || (d.favoriteTournaments is list && d.favoriteTournaments.size() <= 100)) &&
-         (!('publicId' in d) || (d.publicId is string && d.publicId.matches('^ARN[0-9]{6}$'))) &&
-         (!('publicId' in e) || e.publicId == '' || d.publicId == e.publicId) &&
-         (
-           e.get('profileLocked', false) == false ||
-           (
-             d.name == e.name &&
-             d.get('avatarUrl', '') == e.get('avatarUrl', '') &&
-             d.get('ffIgn', '') == e.get('ffIgn', '') &&
-             d.get('ffUid', '') == e.get('ffUid', '') &&
-             d.get('profileLocked', false) == true
-           )
-         )) ||
-        // Action 2: Atomic Balance Deduction (tournament entry, withdrawal — mini-game bets run via placeGameBet Cloud Function)
-        (changed.hasOnly(['depositBalance', 'winningBalance', 'bonusBalance', 'xp', 'matchesPlayed', 'updatedAt']) &&
-         d.depositBalance is number && d.depositBalance >= 0 && d.depositBalance <= e.depositBalance &&
-         d.winningBalance is number && d.winningBalance >= 0 && d.winningBalance <= e.winningBalance &&
-         d.bonusBalance is number && d.bonusBalance >= 0 && d.bonusBalance <= e.bonusBalance &&
-         (!('xp' in d) || (d.xp is number && d.xp >= e.get('xp', 0) && d.xp <= e.get('xp', 0) + 50)) &&
-         (!('matchesPlayed' in d) || (d.matchesPlayed is int && d.matchesPlayed >= e.get('matchesPlayed', 0) && d.matchesPlayed <= e.get('matchesPlayed', 0) + 1))) ||
-        // Action 3: Server-time gated Daily Reward or Promo Claim
-        (changed.hasOnly(['bonusBalance', 'xp', 'coinsWon', 'updatedAt']) &&
-         d.bonusBalance is number &&
-         d.bonusBalance > e.bonusBalance &&
-         d.bonusBalance <= e.bonusBalance + 1000 &&
-         (!('xp' in d) || (d.xp is number && d.xp >= e.get('xp', 0) && d.xp <= e.get('xp', 0) + 50)) &&
-         (!('coinsWon' in d) || (d.coinsWon is number && d.coinsWon >= e.get('coinsWon', 0) && d.coinsWon <= e.get('coinsWon', 0) + 1000)) &&
-         isValidBonusClaim(userId, d, e))
-      );
+      return isValidUserSelfBase(userId, d, e) &&
+        // Action 1 only: non-financial profile, avatar, gaming identity, favorites & saved payout info
+        changed.hasOnly(['name', 'phone', 'avatarUrl', 'publicId', 'savedUpiId', 'savedBankAccount', 'savedBankIfsc', 'ffIgn', 'ffUid', 'favoriteTournaments', 'profileLocked', 'updatedAt']) &&
+        d.name is string && d.name.size() >= 2 && d.name.size() <= 80 &&
+        d.phone is string && d.phone.size() <= 24 &&
+        (!('avatarUrl' in d) || (d.avatarUrl is string && d.avatarUrl.size() <= 300000)) &&
+        (!('favoriteTournaments' in d) || (d.favoriteTournaments is list && d.favoriteTournaments.size() <= 100)) &&
+        (!('publicId' in d) || (d.publicId is string && d.publicId.matches('^ARN[0-9]{6}$'))) &&
+        (!('publicId' in e) || e.publicId == '' || d.publicId == e.publicId) &&
+        (
+          e.get('profileLocked', false) == false ||
+          (
+            d.name == e.name &&
+            d.get('avatarUrl', '') == e.get('avatarUrl', '') &&
+            d.get('ffIgn', '') == e.get('ffIgn', '') &&
+            d.get('ffUid', '') == e.get('ffUid', '') &&
+            d.get('profileLocked', false) == true
+          )
+        );
     }
 
     match /users/{userId} {
@@ -699,49 +634,22 @@ service cloud.firestore {
     match /tournaments/{tournamentId} {
       allow get, list: if isVerifiedUser() || isAdmin();
       allow create: if isAdmin() && isValidId(tournamentId) && isValidTournament(incoming());
-      allow update: if isValidId(tournamentId) && isValidTournament(incoming()) &&
-        incoming().createdAt == existing().createdAt && (
-          isAdmin() || (
-            isVerifiedUser() &&
-            isNotBanned() &&
-            existing().status == 'UPCOMING' &&
-            incoming().filledSlots == existing().filledSlots + 1 &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['filledSlots', 'updatedAt'])
-          )
-        );
+      allow update: if isAdmin() && isValidId(tournamentId) && isValidTournament(incoming()) &&
+        incoming().createdAt == existing().createdAt;
       allow delete: if isAdmin() && isValidId(tournamentId);
     }
 
     match /tournament_registrations/{regId} {
       allow get, list: if isVerifiedUser() || isAdmin();
-      allow create: if isValidId(regId) && isVerifiedUser() && isNotBanned() && isValidRegistration(incoming()) &&
-        incoming().userId == request.auth.uid &&
-        regId == incoming().tournamentId + '_' + request.auth.uid &&
-        incoming().kills == 0 && incoming().prizeWon == 0 &&
-        incoming().get('declaredResult', 'NONE') == 'NONE' &&
-        exists(/databases/$(database)/documents/tournaments/$(incoming().tournamentId));
-      allow update: if isValidId(regId) && isValidRegistration(incoming()) && incoming().createdAt == existing().createdAt && (
-        isAdmin() || (
-          isVerifiedUser() &&
-          isNotBanned() &&
-          isOwner(existing().userId) &&
-          existing().get('declaredResult', 'NONE') == 'NONE' &&
-          incoming().declaredResult in ['WIN', 'LOSS'] &&
-          incoming().prizeWon == existing().prizeWon &&
-          incoming().kills == existing().kills &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['declaredResult', 'resultScreenshotBase64', 'declaredAtMillis']) &&
-          (incoming().declaredResult == 'LOSS' || (incoming().get('resultScreenshotBase64', '') is string && incoming().get('resultScreenshotBase64', '').size() > 20))
-        )
-      );
+      allow create: if isAdmin() && isValidId(regId) && isValidRegistration(incoming());
+      allow update: if isAdmin() && isValidId(regId) && isValidRegistration(incoming()) &&
+        incoming().createdAt == existing().createdAt;
       allow delete: if false;
     }
 
     match /deposits/{depositId} {
       allow get, list: if (isVerifiedUser() || isAdmin()) && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(depositId) && isVerifiedUser() && isNotBanned() && isValidDeposit(incoming()) &&
-        incoming().userId == request.auth.uid &&
-        incoming().status == 'PENDING' &&
-        incoming().adminRemark == '';
+      allow create: if isAdmin() && isValidId(depositId) && isValidDeposit(incoming());
       allow update: if isAdmin() && isValidId(depositId) && isValidDeposit(incoming()) &&
         existing().status == 'PENDING' &&
         incoming().userId == existing().userId &&
@@ -749,13 +657,10 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Withdrawals no longer require KYC
+    // Withdrawals & deposits are created/processed exclusively via Netlify Functions (Admin SDK)
     match /withdrawals/{withdrawalId} {
       allow get, list: if (isVerifiedUser() || isAdmin()) && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(withdrawalId) && isVerifiedUser() && isNotBanned() && isValidWithdrawal(incoming()) &&
-        incoming().userId == request.auth.uid &&
-        incoming().status == 'PENDING' &&
-        incoming().payoutUtr == '';
+      allow create: if isAdmin() && isValidId(withdrawalId) && isValidWithdrawal(incoming());
       allow update: if isAdmin() && isValidId(withdrawalId) && isValidWithdrawal(incoming()) &&
         existing().status == 'PENDING' &&
         incoming().userId == existing().userId &&
@@ -765,14 +670,7 @@ service cloud.firestore {
 
     match /transactions/{txId} {
       allow get, list: if (isVerifiedUser() || isAdmin()) && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(txId) && isValidTransaction(incoming()) && (
-        isAdmin() || (
-          isVerifiedUser() &&
-          isNotBanned() &&
-          incoming().userId == request.auth.uid &&
-          incoming().type in ['TOURNAMENT_ENTRY', 'WITHDRAWAL', 'DAILY_REWARD', 'TASK_REWARD', 'SPIN_WIN', 'QUIZ_WIN', 'PROMO_BONUS']
-        )
-      );
+      allow create: if isAdmin() && isValidId(txId) && isValidTransaction(incoming());
       allow update: if isAdmin() && isValidId(txId) && isValidTransaction(incoming()) &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt;
@@ -781,23 +679,7 @@ service cloud.firestore {
 
     match /game_rounds/{roundId} {
       allow get, list: if isVerifiedUser() || isAdmin();
-      allow create: if isValidId(roundId) && isValidGameRound(incoming()) && (
-        isAdmin() || (
-          isVerifiedUser() &&
-          isNotBanned() &&
-          roundId.matches('^(BS|CP|GALI|DISAWAR)_[A-Za-z0-9_\\-]+$') &&
-          incoming().status == 'OPEN' &&
-          incoming().winningOutcome == '' &&
-          incoming().minStake == 10 &&
-          incoming().maxStake == 10000 &&
-          (
-            ((incoming().gameType == 'BIG_SMALL' || incoming().gameType == 'COLOR_PREDICTION') &&
-             incoming().payoutMultiplier <= 2.0 &&
-             (!('singleNumberMultiplier' in incoming()) || incoming().singleNumberMultiplier <= 9.0)) ||
-            (incoming().gameType == 'NUMBER_DRAW' && incoming().payoutMultiplier <= 90.0)
-          )
-        )
-      );
+      allow create: if isAdmin() && isValidId(roundId) && isValidGameRound(incoming());
       allow update: if isAdmin() && isValidId(roundId) && isValidGameRound(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isAdmin() && isValidId(roundId);
     }
@@ -858,7 +740,7 @@ service cloud.firestore {
 
     match /public_activity/{actId} {
       allow get, list: if isSignedIn() || isAdmin();
-      allow create: if isValidId(actId) &&
+      allow create: if isAdmin() && isValidId(actId) &&
         incoming().keys().hasAll(['maskedId', 'actionText', 'amountInr', 'category', 'createdAt']) &&
         incoming().keys().hasOnly(['maskedId', 'actionText', 'amountInr', 'category', 'createdAt']) &&
         incoming().maskedId is string && incoming().maskedId.matches('^ARN\\*\\*\\*[0-9]{3}$') &&
@@ -866,13 +748,7 @@ service cloud.firestore {
         !incoming().actionText.matches('.*@.*') &&
         incoming().amountInr is number && incoming().amountInr >= 0 && incoming().amountInr <= 100000 &&
         incoming().category in ['WIN', 'TOURNAMENT', 'GAME'] &&
-        incoming().createdAt is timestamp && incoming().createdAt <= request.time && (
-          isAdmin() || (
-            isSignedIn() &&
-            isNotBanned() &&
-            incoming().category == 'TOURNAMENT'
-          )
-        );
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
       allow update, delete: if isAdmin();
     }
 

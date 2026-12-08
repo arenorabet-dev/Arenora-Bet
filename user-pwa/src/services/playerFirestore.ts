@@ -14,9 +14,8 @@ import {
   setDoc,
   updateDoc
 } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
 import { getDownloadURL, ref as storageRef, uploadBytes } from "firebase/storage";
-import { auth, db, functions, PLACE_GAME_BET_URL, storage } from "../firebase";
+import { auth, db, FUNCTIONS_BASE_URL, PLACE_GAME_BET_URL, storage } from "../firebase";
 import {
   AppConfig,
   GameRound,
@@ -49,6 +48,50 @@ function requireUser() {
   const u = auth.currentUser;
   if (!u) throw new Error("Please sign in to continue.");
   return u;
+}
+
+function createIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID().replace(/-/g, "");
+  }
+  return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+async function callNetlifyFunction<T = Record<string, unknown>>(
+  endpointName: string,
+  payload: Record<string, unknown> = {},
+  fallbackMsg = "Server request failed. Please try again."
+): Promise<T> {
+  const user = requireUser();
+  let idToken = "";
+  try {
+    idToken = await user.getIdToken();
+  } catch (err) {
+    throw new Error(formatAuthError(err));
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${FUNCTIONS_BASE_URL}/${endpointName}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`
+      },
+      body: JSON.stringify(payload)
+    });
+  } catch {
+    throw new Error("Unable to reach server right now. Please check your internet connection.");
+  }
+
+  const data = (await response.json().catch(() => null)) as
+    | ({ success?: boolean; error?: string; message?: string } & T)
+    | null;
+
+  if (!response.ok || !data?.success) {
+    throw new Error(data?.message || fallbackMsg);
+  }
+  return data;
 }
 
 async function resolveEmailFromIdentifier(rawIdentifier: string): Promise<string> {
@@ -259,17 +302,6 @@ export async function createPlayerAccount(params: {
   if (!/^[6-9][0-9]{9}$/.test(cleanPhone)) throw new Error("Enter a valid 10-digit mobile number.");
   if (!params.ageAndStateDeclared) throw new Error("Age confirmation is required.");
   if (!params.tcAccepted) throw new Error("Please accept the Terms & Fair Play Policy.");
-
-  try {
-    const checkMx = httpsCallable<{ email: string }, { valid: boolean }>(functions, "validateEmailMx");
-    await checkMx({ email });
-  } catch (err: unknown) {
-    const code = (err as { code?: string })?.code || "";
-    if (code.includes("failed-precondition") || code.includes("invalid-argument")) {
-      throw new Error((err as Error).message || "Email domain cannot receive mail.");
-    }
-    // Otherwise Cloud Function not deployed / offline -> continue with client-side validation
-  }
 
   // Pre-check mobile uniqueness before creating Firebase Auth account
   const existingPhone = await getDoc(doc(db, "phone_index", cleanPhone)).catch(() => null);
@@ -584,113 +616,43 @@ export async function uploadAndSaveAvatar(
   return finalUrl;
 }
 
+let inFlightLobbySync: Promise<void> | null = null;
+let lastLobbySyncAtMs = 0;
+
+async function postAuthedFunction(endpointName: string, idToken: string) {
+  const res = await fetch(`${FUNCTIONS_BASE_URL}/${endpointName}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`
+    },
+    body: JSON.stringify({})
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+}
+
 export async function ensureLiveLobbiesAndSettle() {
-  requireUser();
-  const now = new Date();
-  const istOffsetMs = 5.5 * 60 * 60 * 1000;
-  const istNow = new Date(now.getTime() + istOffsetMs);
-  const yyyy = istNow.getUTCFullYear();
-  const mm = String(istNow.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(istNow.getUTCDate()).padStart(2, "0");
-  const dayKey = `${yyyy}${mm}${dd}`;
-  const months = [
-    "JAN",
-    "FEB",
-    "MAR",
-    "APR",
-    "MAY",
-    "JUN",
-    "JUL",
-    "AUG",
-    "SEP",
-    "OCT",
-    "NOV",
-    "DEC"
-  ];
-  const shortDay = `${dd}${months[istNow.getUTCMonth()]}`;
+  const user = requireUser();
+  const nowMs = Date.now();
+  if (inFlightLobbySync) return inFlightLobbySync;
+  if (nowMs - lastLobbySyncAtMs < 4000) return;
 
-  const midnightIstUtcMs = Date.UTC(yyyy, istNow.getUTCMonth(), istNow.getUTCDate()) - istOffsetMs;
-  const elapsed = Math.max(0, Date.now() - midnightIstUtcMs);
-  const periodMs = 180000;
-  const slotIndex = Math.floor(elapsed / periodMs) + 1;
-  const slotEndMs = Math.floor(midnightIstUtcMs + slotIndex * periodMs);
-
-  const specs = [
-    {
-      id: `BS_${dayKey}_${slotIndex}`,
-      gameType: "BIG_SMALL",
-      market: "BS_3M",
-      title: "Big / Small 3-Min",
-      periodCode: `${dayKey}03${String(slotIndex).padStart(4, "0")}`,
-      payoutMultiplier: 1.95,
-      endsAtMillis: slotEndMs
-    },
-    {
-      id: `CP_${dayKey}_${slotIndex}`,
-      gameType: "COLOR_PREDICTION",
-      market: "CP_3M",
-      title: "Color Win 3-Min",
-      periodCode: `${dayKey}04${String(slotIndex).padStart(4, "0")}`,
-      payoutMultiplier: 2.0,
-      endsAtMillis: slotEndMs
-    },
-    {
-      id: `GALI_${dayKey}`,
-      gameType: "NUMBER_DRAW",
-      market: "GALI",
-      title: "Gali Super Jodi",
-      periodCode: `GALI-${shortDay}`,
-      payoutMultiplier: 90.0,
-      endsAtMillis: 0
-    },
-    {
-      id: `DISAWAR_${dayKey}`,
-      gameType: "NUMBER_DRAW",
-      market: "DISAWAR",
-      title: "Disawar Royal Jodi",
-      periodCode: `DSWR-${shortDay}`,
-      payoutMultiplier: 90.0,
-      endsAtMillis: 0
+  inFlightLobbySync = (async () => {
+    lastLobbySyncAtMs = Date.now();
+    const idToken = await user.getIdToken().catch(() => "");
+    if (!idToken) return;
+    try {
+      await postAuthedFunction("settleExpiredGameRounds", idToken);
+    } catch {
+      await postAuthedFunction("ensureActiveGameLobbies", idToken).catch(() => {});
     }
-  ];
+  })().finally(() => {
+    inFlightLobbySync = null;
+  });
 
-  try {
-    const ensureFn = httpsCallable(functions, "ensureActiveGameLobbies");
-    await ensureFn({});
-  } catch {
-    // Fallback to client round creation below when Functions are unavailable
-  }
-
-  for (const s of specs) {
-    const ref = doc(db, "game_rounds", s.id);
-    const snap = await getDoc(ref).catch(() => null);
-    if (!snap || !snap.exists()) {
-      const payload: Record<string, unknown> = {
-        gameType: s.gameType,
-        market: s.market,
-        title: s.title,
-        periodCode: s.periodCode,
-        status: "OPEN",
-        settlementMode: "AUTO",
-        payoutMultiplier: s.payoutMultiplier,
-        singleNumberMultiplier: 9.0,
-        winningOutcome: "",
-        minStake: 10,
-        maxStake: 10000,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      };
-      if (s.endsAtMillis > 0) payload.endsAtMillis = s.endsAtMillis;
-      await setDoc(ref, payload).catch(() => {});
-    }
-  }
-
-  try {
-    const fn = httpsCallable(functions, "settleExpiredGameRounds");
-    await fn({});
-  } catch {
-    // Non-blocking fallback
-  }
+  return inFlightLobbySync;
 }
 
 function mapBetApiError(status: number, codeRaw?: string, msgRaw?: string): string {
@@ -722,6 +684,7 @@ export async function placeGameEntry(params: {
   round: GameRound;
   selection: string;
   stake: number;
+  idempotencyKey?: string;
 }): Promise<{ entryId: string; potentialPayout: number }> {
   const user = requireUser();
   const { round, stake } = params;
@@ -746,6 +709,8 @@ export async function placeGameEntry(params: {
     throw new Error(formatAuthError(err));
   }
 
+  const idemKey = params.idempotencyKey || createIdempotencyKey();
+
   let response: Response;
   try {
     response = await fetch(PLACE_GAME_BET_URL, {
@@ -757,12 +722,13 @@ export async function placeGameEntry(params: {
       body: JSON.stringify({
         roundId: round.id,
         selection: sel,
-        stake
+        stake,
+        idempotencyKey: idemKey
       })
     });
   } catch {
     throw new Error(
-      "Unable to reach bet server right now. Check your connection or ensure placeGameBet Cloud Function is deployed."
+      "Unable to reach bet server right now. Check your connection and try again."
     );
   }
 
@@ -791,106 +757,21 @@ export async function joinTournament(params: {
   ign: string;
   uid: string;
 }) {
-  const user = requireUser();
+  requireUser();
   const ign = params.ign.trim();
   const ffUid = params.uid.trim();
   if (ign.length < 2 || ign.length > 40) throw new Error("In-Game Name must be 2–40 chars.");
   if (ffUid.length < 5 || ffUid.length > 20) throw new Error("Player UID must be 5–20 chars.");
 
-  const t = params.tournament;
-  const regId = `${t.id}_${user.uid}`;
-
-  await runTransaction(db, async (tx) => {
-    const userRef = doc(db, "users", user.uid);
-    const tRef = doc(db, "tournaments", t.id);
-    const regRef = doc(db, "tournament_registrations", regId);
-
-    const uSnap = await tx.get(userRef);
-    const tSnap = await tx.get(tRef);
-    const regSnap = await tx.get(regRef);
-
-    if (!uSnap.exists()) throw new Error("Profile missing.");
-    if (uSnap.get("accountStatus") === "BANNED") throw new Error("Account is blocked.");
-    if (!tSnap.exists()) throw new Error("Tournament not found.");
-    if (regSnap.exists()) throw new Error("You have already joined this tournament.");
-
-    const status = String(tSnap.get("status") || "");
-    const filled = Number(tSnap.get("filledSlots") || 0);
-    const maxSlots = Number(tSnap.get("maxSlots") || 0);
-    const fee = Number(tSnap.get("entryFee") || 0);
-
-    if (status !== "UPCOMING") throw new Error("Tournament registration is closed.");
-    if (filled >= maxSlots) throw new Error("Tournament slots are full.");
-
-    const dep = Number(uSnap.get("depositBalance") || 0);
-    const win = Number(uSnap.get("winningBalance") || 0);
-    const bon = Number(uSnap.get("bonusBalance") || 0);
-
-    const maxBonusUse = Math.min(bon, Math.floor(fee * 0.25));
-    let rem = fee - maxBonusUse;
-    const useDep = Math.min(dep, rem);
-    rem -= useDep;
-    const useWin = Math.min(win, rem);
-    rem -= useWin;
-    if (rem > 0.001) throw new Error("Insufficient INR balance to join tournament.");
-
-    const nextXp = Number(uSnap.get("xp") || 0) + 25;
-    const nextPlayed = Number(uSnap.get("matchesPlayed") || 0) + 1;
-
-    tx.update(userRef, {
-      depositBalance: Math.max(0, Math.min(dep, Math.round((dep - useDep) * 100) / 100)),
-      winningBalance: Math.max(0, Math.min(win, Math.round((win - useWin) * 100) / 100)),
-      bonusBalance: Math.max(0, Math.min(bon, Math.round((bon - maxBonusUse) * 100) / 100)),
-      xp: nextXp,
-      matchesPlayed: nextPlayed,
-      updatedAt: serverTimestamp()
-    });
-
-    tx.update(tRef, {
-      filledSlots: filled + 1,
-      updatedAt: serverTimestamp()
-    });
-
-    tx.set(regRef, {
-      tournamentId: t.id,
-      userId: user.uid,
-      userName: String(uSnap.get("name") || "Player"),
-      userAvatar: String(uSnap.get("avatarUrl") || "").slice(0, 290000),
-      userPublicId: String(uSnap.get("publicId") || "").slice(0, 20),
+  await callNetlifyFunction(
+    "joinTournament",
+    {
+      tournamentId: params.tournament.id,
       ign,
-      uid: ffUid,
-      entryFeePaid: fee,
-      position: 0,
-      kills: 0,
-      prizeWon: 0,
-      declaredResult: "NONE",
-      verificationStatus: "PENDING",
-      createdAt: serverTimestamp()
-    });
-
-    tx.set(doc(collection(db, "public_activity")), {
-      maskedId: maskArnId(String(uSnap.get("publicId") || ""), user.uid),
-      actionText: `joined ${t.title.replace(/@/g, "")}`.slice(0, 120),
-      amountInr: fee,
-      category: "TOURNAMENT",
-      createdAt: serverTimestamp()
-    });
-
-    if (fee > 0) {
-      tx.set(doc(collection(db, "transactions")), {
-        userId: user.uid,
-        type: "TOURNAMENT_ENTRY",
-        walletBucket: "DEPOSIT",
-        amount: fee,
-        tdsAmount: 0,
-        netAmount: fee,
-        referenceId: t.id.slice(0, 24),
-        description: `Joined ${t.title} (${ign})`.slice(0, 250),
-        status: "COMPLETED",
-        createdAt: serverTimestamp()
-      });
-    }
-  });
+      uid: ffUid
+    },
+    "Could not join tournament right now."
+  );
 }
 
 export async function submitTournamentResultDeclaration(params: {
@@ -898,8 +779,7 @@ export async function submitTournamentResultDeclaration(params: {
   declaredResult: "WIN" | "LOSS";
   screenshotBase64?: string;
 }) {
-  const user = requireUser();
-  const regId = `${params.tournamentId}_${user.uid}`;
+  requireUser();
   const cleanShot = (params.screenshotBase64 || "").trim();
   if (params.declaredResult === "WIN" && cleanShot.length < 30) {
     throw new Error("Please upload your match result screenshot to declare WIN.");
@@ -908,18 +788,15 @@ export async function submitTournamentResultDeclaration(params: {
     throw new Error("Screenshot is too large. Please try another image.");
   }
 
-  const regRef = doc(db, "tournament_registrations", regId);
-  const snap = await getDoc(regRef);
-  if (!snap.exists()) throw new Error("You are not registered in this tournament.");
-  if (snap.get("declaredResult") && snap.get("declaredResult") !== "NONE") {
-    throw new Error("You have already submitted your result for this match.");
-  }
-
-  await updateDoc(regRef, {
-    declaredResult: params.declaredResult,
-    resultScreenshotBase64: params.declaredResult === "WIN" ? cleanShot : "",
-    declaredAtMillis: Date.now()
-  });
+  await callNetlifyFunction(
+    "submitTournamentDeclaration",
+    {
+      tournamentId: params.tournamentId,
+      declaredResult: params.declaredResult,
+      screenshotBase64: params.declaredResult === "WIN" ? cleanShot : ""
+    },
+    "Could not submit tournament declaration."
+  );
 }
 
 export async function markNotificationRead(notifId: string) {
@@ -942,7 +819,7 @@ export async function submitDepositRequest(params: {
   appConfig: AppConfig | null;
   profile: UserProfile;
 }) {
-  const user = requireUser();
+  requireUser();
   const minDep = Math.max(10, params.appConfig?.minDeposit ?? 50);
   const maxDep = Math.min(100000, params.appConfig?.maxDeposit ?? 50000);
   const amount = Math.round(params.amount);
@@ -960,7 +837,6 @@ export async function submitDepositRequest(params: {
     throw new Error("Enter a valid Crypto Transaction Hash (TxID).");
   }
 
-  let promoBonusAmount = 0;
   const cleanPromo = (params.promoCode || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
   if (cleanPromo) {
     const matched = params.promoCodes.find(
@@ -972,12 +848,6 @@ export async function submitDepositRequest(params: {
     if (amount < matched.minDeposit) {
       throw new Error(`Promo ${cleanPromo} requires minimum deposit ₹${matched.minDeposit}.`);
     }
-    const rawBonus =
-      matched.bonusType === "PERCENT"
-        ? Math.round((amount * matched.bonusValue) / 100)
-        : matched.bonusValue;
-    promoBonusAmount =
-      matched.maxBonus > 0 ? Math.min(rawBonus, matched.maxBonus) : rawBonus;
   }
 
   const upiUsed =
@@ -988,30 +858,26 @@ export async function submitDepositRequest(params: {
           140
         );
 
-  const payload: Record<string, unknown> = {
-    userId: user.uid,
-    userName: params.profile.name.slice(0, 80),
-    amount,
-    paymentMethod: params.paymentMethod,
-    utrNumber: refStr.slice(0, 100),
-    upiIdUsed: upiUsed,
-    promoCode: cleanPromo,
-    promoBonusAmount,
-    status: "PENDING",
-    adminRemark: "",
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp()
-  };
-
-  if (params.paymentMethod === "CRYPTO") {
-    payload.cryptoNetwork = (params.cryptoNetwork || params.appConfig?.cryptoNetwork || "TRC20").slice(0, 50);
-    payload.cryptoAmount = (params.cryptoAmount || "").slice(0, 40);
-  }
-  if (params.screenshotBase64 && params.screenshotBase64.length <= 290000) {
-    payload.screenshotBase64 = params.screenshotBase64;
-  }
-
-  await setDoc(doc(collection(db, "deposits")), payload);
+  await callNetlifyFunction(
+    "submitManualDeposit",
+    {
+      amount,
+      paymentMethod: params.paymentMethod,
+      utrNumber: refStr.slice(0, 100),
+      upiIdUsed: upiUsed,
+      cryptoNetwork:
+        params.paymentMethod === "CRYPTO"
+          ? (params.cryptoNetwork || params.appConfig?.cryptoNetwork || "TRC20").slice(0, 50)
+          : undefined,
+      cryptoAmount: params.paymentMethod === "CRYPTO" ? (params.cryptoAmount || "").slice(0, 40) : undefined,
+      screenshotBase64:
+        params.screenshotBase64 && params.screenshotBase64.length <= 290000
+          ? params.screenshotBase64
+          : undefined,
+      promoCode: cleanPromo
+    },
+    "Could not submit deposit request."
+  );
 }
 
 export async function submitWithdrawalRequest(params: {
@@ -1024,7 +890,7 @@ export async function submitWithdrawalRequest(params: {
   cryptoAddress: string;
   appConfig: AppConfig | null;
 }) {
-  const user = requireUser();
+  requireUser();
   const minWd = Math.max(100, params.appConfig?.minWithdraw ?? 100);
   const maxWd = Math.min(100000, params.appConfig?.maxWithdraw ?? 25000);
   const grossAmount = Math.round(params.amount);
@@ -1049,242 +915,48 @@ export async function submitWithdrawalRequest(params: {
     throw new Error("Enter a valid Crypto wallet address.");
   }
 
-  const tdsAmount = Math.round(grossAmount * 0.3 * 100) / 100;
-  const netPayoutAmount = Math.round((grossAmount - tdsAmount) * 100) / 100;
-
-  await runTransaction(db, async (tx) => {
-    const userRef = doc(db, "users", user.uid);
-    const uSnap = await tx.get(userRef);
-    if (!uSnap.exists()) throw new Error("Profile not found.");
-    if (uSnap.get("accountStatus") === "BANNED") throw new Error("Account is blocked.");
-
-    const winBal = Number(uSnap.get("winningBalance") || 0);
-    if (winBal < grossAmount) {
-      throw new Error(`Insufficient Winning INR Balance (Available: ₹${Math.floor(winBal)}).`);
-    }
-
-    tx.update(userRef, {
-      winningBalance: Math.max(0, Math.min(winBal, Math.round((winBal - grossAmount) * 100) / 100)),
-      updatedAt: serverTimestamp()
-    });
-
-    const wdRef = doc(collection(db, "withdrawals"));
-    const wdPayload: Record<string, unknown> = {
-      userId: user.uid,
-      userName: String(uSnap.get("name") || "Player").slice(0, 80),
-      grossAmount,
-      tdsAmount,
-      netPayoutAmount,
+  await callNetlifyFunction(
+    "requestManualWithdrawal",
+    {
+      amount: grossAmount,
       payoutMethod: params.payoutMethod,
       upiId: params.payoutMethod === "UPI" ? upiId : "",
       bankAccount: params.payoutMethod === "BANK" ? bankAccount : "",
       bankIfsc: params.payoutMethod === "BANK" ? bankIfsc : "",
-      status: "PENDING",
-      payoutUtr: "",
-      adminRemark: "",
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    };
-    if (params.payoutMethod === "CRYPTO") {
-      wdPayload.cryptoNetwork = cryptoNetwork || "TRC20";
-      wdPayload.cryptoAddress = cryptoAddress;
-    }
-
-    tx.set(wdRef, wdPayload);
-
-    tx.set(doc(collection(db, "transactions")), {
-      userId: user.uid,
-      type: "WITHDRAWAL",
-      walletBucket: "WINNING",
-      amount: grossAmount,
-      tdsAmount,
-      netAmount: netPayoutAmount,
-      referenceId: wdRef.id.slice(0, 32),
-      description: `${params.payoutMethod} Withdrawal Request (Net ₹${netPayoutAmount} after 30% TDS)`,
-      status: "PENDING",
-      createdAt: serverTimestamp()
-    });
-  });
-
-  // Save default payout destination via Action 1
-  if (params.payoutMethod === "UPI" || params.payoutMethod === "BANK") {
-    const savedUpdate: Record<string, unknown> = { updatedAt: serverTimestamp() };
-    if (params.payoutMethod === "UPI") savedUpdate.savedUpiId = upiId;
-    if (params.payoutMethod === "BANK") {
-      savedUpdate.savedBankAccount = bankAccount;
-      savedUpdate.savedBankIfsc = bankIfsc;
-    }
-    await updateDoc(doc(db, "users", user.uid), savedUpdate).catch(() => {});
-  }
+      cryptoNetwork: params.payoutMethod === "CRYPTO" ? cryptoNetwork || "TRC20" : "",
+      cryptoAddress: params.payoutMethod === "CRYPTO" ? cryptoAddress : ""
+    },
+    "Could not submit withdrawal request."
+  );
 }
 
 export async function claimDailyReward(coins = 25): Promise<{ streak: number; coins: number }> {
-  const user = requireUser();
-  const rewardInr = Math.min(250, Math.max(10, Math.round(coins)));
-  let nextStreak = 1;
-
-  await runTransaction(db, async (tx) => {
-    const userRef = doc(db, "users", user.uid);
-    const claimRef = doc(db, "reward_claims", user.uid);
-    const uSnap = await tx.get(userRef);
-    const cSnap = await tx.get(claimRef);
-
-    if (!uSnap.exists()) throw new Error("User profile missing.");
-    if (uSnap.get("accountStatus") === "BANNED") throw new Error("Account is blocked.");
-
-    if (cSnap.exists()) {
-      const lastDaily = cSnap.get("lastDailyAt");
-      if (lastDaily && typeof lastDaily.toMillis === "function") {
-        const elapsedMs = Date.now() - lastDaily.toMillis();
-        const waitMs = 20 * 60 * 60 * 1000;
-        if (elapsedMs < waitMs) {
-          const hrsLeft = Math.ceil((waitMs - elapsedMs) / (60 * 60 * 1000));
-          throw new Error(`Daily bonus already claimed. Come back in ~${hrsLeft}h!`);
-        }
-      }
-      nextStreak = Number(cSnap.get("streak") || 0) + 1;
-    }
-
-    const curBon = Number(uSnap.get("bonusBalance") || 0);
-    const curXp = Number(uSnap.get("xp") || 0) + 25;
-    const curWon = Number(uSnap.get("coinsWon") || 0) + rewardInr;
-    const lvl = getUserLevel(curXp).level;
-
-    tx.set(
-      claimRef,
-      {
-        userId: user.uid,
-        lastClaimType: "DAILY",
-        lastCoins: rewardInr,
-        lastClaimedAt: serverTimestamp(),
-        lastDailyAt: serverTimestamp(),
-        streak: nextStreak
-      },
-      { merge: true }
-    );
-
-    tx.update(userRef, {
-      bonusBalance: curBon + rewardInr,
-      xp: curXp,
-      coinsWon: curWon,
-      updatedAt: serverTimestamp()
-    });
-
-    tx.set(doc(collection(db, "transactions")), {
-      userId: user.uid,
-      type: "DAILY_REWARD",
-      walletBucket: "BONUS",
-      amount: rewardInr,
-      tdsAmount: 0,
-      netAmount: rewardInr,
-      referenceId: `DAILY-S${nextStreak}`,
-      description: `Daily Bonus Claim (Streak #${nextStreak})`,
-      status: "COMPLETED",
-      createdAt: serverTimestamp()
-    });
-
-    const dailyBoardPatch: Record<string, unknown> = {
-      userId: user.uid,
-      name: String(uSnap.get("name") || "Player"),
-      avatarUrl: String(uSnap.get("avatarUrl") || ""),
-      ign: String(uSnap.get("ffIgn") || ""),
-      ffUid: String(uSnap.get("ffUid") || ""),
-      xp: curXp,
-      level: lvl,
-      matchesPlayed: Number(uSnap.get("matchesPlayed") || 0),
-      matchesWon: Number(uSnap.get("matchesWon") || 0),
-      totalKills: Number(uSnap.get("totalKills") || 0),
-      coinsWon: curWon,
-      updatedAt: serverTimestamp()
-    };
-    const pid = String(uSnap.get("publicId") || "");
-    if (pid) dailyBoardPatch.publicId = pid;
-    tx.set(doc(db, "leaderboard", user.uid), dailyBoardPatch, { merge: true });
-  });
-
-  return { streak: nextStreak, coins: rewardInr };
+  const res = await callNetlifyFunction<{ streak?: number; coins?: number }>(
+    "claimReward",
+    { mode: "DAILY", coins },
+    "Could not claim daily bonus right now."
+  );
+  return {
+    streak: Number(res.streak || 1),
+    coins: Number(res.coins || coins)
+  };
 }
 
 export async function redeemPromoCodeDirectly(
   codeRaw: string
 ): Promise<{ code: string; bonusCoins: number }> {
-  const user = requireUser();
   const clean = codeRaw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
   if (clean.length < 2) throw new Error("Enter a valid promo code.");
 
-  let credited = 0;
-
-  await runTransaction(db, async (tx) => {
-    const promoRef = doc(db, "promo_codes", clean);
-    const claimDocRef = doc(db, "promo_claims", `${clean}_${user.uid}`);
-    const rewardRef = doc(db, "reward_claims", user.uid);
-    const userRef = doc(db, "users", user.uid);
-
-    const pSnap = await tx.get(promoRef);
-    const cSnap = await tx.get(claimDocRef);
-    const rSnap = await tx.get(rewardRef);
-    const uSnap = await tx.get(userRef);
-
-    if (!pSnap.exists()) throw new Error("Promo code not found.");
-    if (cSnap.exists()) throw new Error("You have already redeemed this promo code.");
-    if (!uSnap.exists()) throw new Error("User profile missing.");
-
-    const p = pSnap.data() as Omit<PromoCode, "id">;
-    if (!p.active) throw new Error("This promo code is currently paused.");
-    if (p.usedCount >= p.maxUses) throw new Error("This promo code has reached its redemption limit.");
-
-    const raw = p.maxBonus > 0 ? Math.min(p.bonusValue, p.maxBonus) : p.bonusValue;
-    credited = Math.min(1000, Math.max(10, Math.round(raw)));
-
-    const curBon = Number(uSnap.get("bonusBalance") || 0);
-    const curXp = Number(uSnap.get("xp") || 0) + 15;
-    const curWon = Number(uSnap.get("coinsWon") || 0) + credited;
-    const streak = rSnap.exists() ? Math.max(1, Number(rSnap.get("streak") || 1)) : 1;
-
-    tx.set(claimDocRef, {
-      userId: user.uid,
-      code: clean,
-      bonusCoins: credited,
-      claimedAt: serverTimestamp()
-    });
-
-    tx.set(
-      rewardRef,
-      {
-        userId: user.uid,
-        lastClaimType: "PROMO",
-        lastCoins: credited,
-        lastClaimedAt: serverTimestamp(),
-        lastPromoCode: clean,
-        streak
-      },
-      { merge: true }
-    );
-
-    tx.update(promoRef, { usedCount: p.usedCount + 1 });
-
-    tx.update(userRef, {
-      bonusBalance: curBon + credited,
-      xp: curXp,
-      coinsWon: curWon,
-      updatedAt: serverTimestamp()
-    });
-
-    tx.set(doc(collection(db, "transactions")), {
-      userId: user.uid,
-      type: "PROMO_BONUS",
-      walletBucket: "BONUS",
-      amount: credited,
-      tdsAmount: 0,
-      netAmount: credited,
-      referenceId: clean,
-      description: `Promo Code ${clean} Redeemed (+₹${credited} Bonus)`,
-      status: "COMPLETED",
-      createdAt: serverTimestamp()
-    });
-  });
-
-  return { code: clean, bonusCoins: credited };
+  const res = await callNetlifyFunction<{ code?: string; bonusCoins?: number }>(
+    "claimReward",
+    { mode: "PROMO", code: clean },
+    "Could not redeem promo code."
+  );
+  return {
+    code: String(res.code || clean),
+    bonusCoins: Number(res.bonusCoins || 0)
+  };
 }
 
 export async function toggleFavoriteTournament(tournamentId: string, currentFavorites: string[]) {

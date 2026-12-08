@@ -344,6 +344,52 @@ class HttpApiError extends Error {
   }
 }
 
+async function handleHttpCorsAndAuth(req, res) {
+  const allowedOrigin = applyCorsHeaders(req, res);
+
+  if (req.method === "OPTIONS") {
+    res.status(204).send("");
+    return null;
+  }
+
+  if (req.headers?.origin && !allowedOrigin) {
+    res.status(403).json({
+      error: "CORS_FORBIDDEN",
+      message: "Origin not allowed.",
+    });
+    return null;
+  }
+
+  if (req.method !== "POST") {
+    res.status(405).json({
+      error: "METHOD_NOT_ALLOWED",
+      message: "Method not allowed. Use POST.",
+    });
+    return null;
+  }
+
+  const authHeader = String(req.headers?.authorization || "").trim();
+  const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+  const idToken = bearerMatch ? bearerMatch[1].trim() : "";
+  if (!idToken) {
+    throw new HttpApiError(401, "UNAUTHENTICATED", "Authentication required. Please sign in again.");
+  }
+
+  let decoded;
+  try {
+    decoded = await adminAuth.verifyIdToken(idToken, true);
+  } catch {
+    throw new HttpApiError(401, "UNAUTHENTICATED", "Session expired or invalid. Please sign in again.");
+  }
+
+  const uid = String(decoded.uid || "").trim();
+  if (!uid) {
+    throw new HttpApiError(401, "UNAUTHENTICATED", "Invalid user token.");
+  }
+
+  return { uid, decoded };
+}
+
 exports.validateEmailMx = onCall({ region: "us-central1", cors: true }, async (request) => {
   const email = String(request.data?.email || "").trim().toLowerCase();
   const domain = email.split("@")[1];
@@ -510,28 +556,40 @@ exports.adminSettleGameRound = onCall({ region: "us-central1", cors: true }, asy
   return { success: true, winningOutcome };
 });
 
-// Called by any authenticated client when the 3-minute countdown reaches 00:00
-exports.settleExpiredGameRounds = onCall({ region: "us-central1", cors: true }, async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Authentication required.");
-  }
-  const nowMs = Date.now();
-  const openSnap = await db.collection("game_rounds").where("status", "==", "OPEN").get();
-  const settledIds = [];
-  for (const doc of openSnap.docs) {
-    const endsAt = Number(doc.data().endsAtMillis || 0);
-    if (endsAt > 0 && endsAt <= nowMs) {
-      await settleRoundCore(doc.id, {
-        autoLeastPayout: true,
-        winningOutcome: "",
-        actorUid: "AUTO_SYSTEM",
-        actorEmail: "auto-least-payout@arenora",
-      }).catch(() => {});
-      settledIds.push(doc.id);
+// Called by authenticated clients/admin when the 3-minute countdown reaches 00:00
+exports.settleExpiredGameRounds = onRequest({ region: "us-central1", invoker: "public" }, async (req, res) => {
+  try {
+    const authCtx = await handleHttpCorsAndAuth(req, res);
+    if (!authCtx) return;
+
+    const nowMs = Date.now();
+    const openSnap = await db.collection("game_rounds").where("status", "==", "OPEN").get();
+    const settledIds = [];
+    for (const doc of openSnap.docs) {
+      const endsAt = Number(doc.data().endsAtMillis || 0);
+      if (endsAt > 0 && endsAt <= nowMs) {
+        await settleRoundCore(doc.id, {
+          autoLeastPayout: true,
+          winningOutcome: "",
+          actorUid: "AUTO_SYSTEM",
+          actorEmail: "auto-least-payout@arenora",
+        }).catch(() => {});
+        settledIds.push(doc.id);
+      }
     }
+    await ensureActive3MinLobbies(nowMs);
+    res.status(200).json({ success: true, settledIds });
+  } catch (err) {
+    if (err instanceof HttpApiError) {
+      res.status(err.status).json({ error: err.code, message: err.message });
+      return;
+    }
+    console.error("settleExpiredGameRounds failed:", err);
+    res.status(500).json({
+      error: "INTERNAL",
+      message: "Could not settle expired rounds right now.",
+    });
   }
-  await ensureActive3MinLobbies(nowMs);
-  return { success: true, settledIds };
 });
 
 // 1-minute scheduled fallback ensuring rounds settle even when no admin or player is online
@@ -552,12 +610,24 @@ exports.autoSettleScheduledCron = onSchedule("every 1 minutes", async () => {
   await ensureActive3MinLobbies(nowMs);
 });
 
-exports.ensureActiveGameLobbies = onCall({ region: "us-central1", cors: true }, async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Authentication required.");
+exports.ensureActiveGameLobbies = onRequest({ region: "us-central1", invoker: "public" }, async (req, res) => {
+  try {
+    const authCtx = await handleHttpCorsAndAuth(req, res);
+    if (!authCtx) return;
+
+    await ensureActive3MinLobbies(Date.now());
+    res.status(200).json({ success: true });
+  } catch (err) {
+    if (err instanceof HttpApiError) {
+      res.status(err.status).json({ error: err.code, message: err.message });
+      return;
+    }
+    console.error("ensureActiveGameLobbies failed:", err);
+    res.status(500).json({
+      error: "INTERNAL",
+      message: "Could not sync active game lobbies right now.",
+    });
   }
-  await ensureActive3MinLobbies(Date.now());
-  return { success: true };
 });
 
 function maskArnIdForFeed(publicId, uid) {
@@ -568,48 +638,10 @@ function maskArnIdForFeed(publicId, uid) {
 }
 
 exports.placeGameBet = onRequest({ region: "us-central1", invoker: "public" }, async (req, res) => {
-  const allowedOrigin = applyCorsHeaders(req, res);
-
-  if (req.method === "OPTIONS") {
-    res.status(204).send("");
-    return;
-  }
-
-  if (req.headers?.origin && !allowedOrigin) {
-    res.status(403).json({
-      error: "CORS_FORBIDDEN",
-      message: "Origin not allowed.",
-    });
-    return;
-  }
-
-  if (req.method !== "POST") {
-    res.status(405).json({
-      error: "METHOD_NOT_ALLOWED",
-      message: "Method not allowed. Use POST.",
-    });
-    return;
-  }
-
   try {
-    const authHeader = String(req.headers?.authorization || "").trim();
-    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
-    const idToken = bearerMatch ? bearerMatch[1].trim() : "";
-    if (!idToken) {
-      throw new HttpApiError(401, "UNAUTHENTICATED", "Authentication required. Please sign in again.");
-    }
-
-    let decoded;
-    try {
-      decoded = await adminAuth.verifyIdToken(idToken, true);
-    } catch {
-      throw new HttpApiError(401, "UNAUTHENTICATED", "Session expired or invalid. Please sign in again.");
-    }
-
-    const uid = String(decoded.uid || "").trim();
-    if (!uid) {
-      throw new HttpApiError(401, "UNAUTHENTICATED", "Invalid user token.");
-    }
+    const authCtx = await handleHttpCorsAndAuth(req, res);
+    if (!authCtx) return;
+    const { uid } = authCtx;
 
     let body = req.body;
     if (typeof body === "string") {

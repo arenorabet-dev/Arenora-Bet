@@ -5,7 +5,6 @@ import {
   getDoc,
   getDocs,
   query,
-  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -17,10 +16,8 @@ import {
   updateEmail,
   updatePassword
 } from "firebase/auth";
-import { httpsCallable } from "firebase/functions";
-import { auth, db, functions } from "../../firebase";
-import { AppConfig, ArenaConfig, GameEntry, GameFilterItem, PlatformConfig, getUserLevel } from "../../types";
-import { getCurrentWeekKey } from "../../utils/avatars";
+import { auth, db, FUNCTIONS_BASE_URL } from "../../firebase";
+import { AppConfig, ArenaConfig, GameEntry, GameFilterItem, PlatformConfig } from "../../types";
 
 export const ADMIN_EMAIL = "arenorabet@gmail.com";
 let activeAdminEmail = ADMIN_EMAIL;
@@ -37,19 +34,44 @@ export function isAdminEmail(email?: string | null): boolean {
   return lower === ADMIN_EMAIL || lower === activeAdminEmail;
 }
 
-function maskArn(publicId?: string, uid = ""): string {
-  const clean = (publicId || "").trim().toUpperCase();
-  if (/^ARN[0-9]{6}$/.test(clean)) return `ARN***${clean.slice(-3)}`;
-  const digits = uid.replace(/\D/g, "");
-  return `ARN***${(digits + "850").slice(-3)}`;
-}
-
 function requireAdminAuth() {
   const user = auth.currentUser;
   if (!user || !isAdminEmail(user.email)) {
     throw new Error("Admin session required.");
   }
   return { uid: user.uid, email: user.email! };
+}
+
+async function callAdminFunction<T = Record<string, unknown>>(
+  endpointName: string,
+  payload: Record<string, unknown> = {},
+  fallbackMsg = "Admin server action failed."
+): Promise<T> {
+  requireAdminAuth();
+  const idToken = (await auth.currentUser?.getIdToken()) || "";
+  if (!idToken) throw new Error("Admin session expired. Sign in again.");
+
+  let res: Response;
+  try {
+    res = await fetch(`${FUNCTIONS_BASE_URL}/${endpointName}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`
+      },
+      body: JSON.stringify(payload)
+    });
+  } catch {
+    throw new Error("Unable to reach Netlify Functions server right now.");
+  }
+
+  const data = (await res.json().catch(() => null)) as
+    | ({ success?: boolean; error?: string; message?: string } & T)
+    | null;
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.message || fallbackMsg);
+  }
+  return data;
 }
 
 async function writeAuditLog(action: string, targetUserId: string, details: string) {
@@ -177,134 +199,11 @@ export async function savePaymentAppConfig(params: {
 }
 
 export async function processDeposit(depositId: string, approve: boolean, remark: string) {
-  const { uid: adminUid, email: adminEmail } = requireAdminAuth();
-  const cleanRemark = (remark.trim() || (approve ? "Verified by Admin" : "Rejected by Admin")).slice(
-    0,
-    200
+  await callAdminFunction(
+    "adminVerifyDeposit",
+    { depositId, approve, remark },
+    "Failed to process deposit."
   );
-  const depRef = doc(db, "deposits", depositId);
-
-  await runTransaction(db, async (tx) => {
-    const dSnap = await tx.get(depRef);
-    if (!dSnap.exists()) throw new Error("Deposit request not found.");
-    if (dSnap.get("status") !== "PENDING") {
-      throw new Error("Deposit request has already been processed.");
-    }
-
-    const userId = String(dSnap.get("userId") || "");
-    const amount = Number(dSnap.get("amount") || 0);
-    const promoBonus = Number(dSnap.get("promoBonusAmount") || 0);
-    const promoCode = String(dSnap.get("promoCode") || "");
-    const utrNumber = String(dSnap.get("utrNumber") || "");
-
-    const userRef = doc(db, "users", userId);
-    const uSnap = await tx.get(userRef);
-    if (!uSnap.exists()) throw new Error("Player account missing.");
-
-    // Check if referred player qualifies for ₹ referral reward on first approved deposit
-    const referralRef = doc(db, "referrals", userId);
-    const rSnap = approve ? await tx.get(referralRef) : null;
-    let referrerSnap: Awaited<ReturnType<typeof tx.get>> | null = null;
-    if (
-      approve &&
-      rSnap?.exists() &&
-      String(rSnap.get("status") || "") !== "REWARDED" &&
-      !Boolean(uSnap.get("referralRewarded"))
-    ) {
-      const referrerId = String(rSnap.get("referrerId") || "");
-      if (referrerId && referrerId !== userId) {
-        referrerSnap = await tx.get(doc(db, "users", referrerId));
-      }
-    }
-
-    tx.update(depRef, {
-      status: approve ? "APPROVED" : "REJECTED",
-      adminRemark: cleanRemark,
-      updatedAt: serverTimestamp()
-    });
-
-    if (approve) {
-      const curDep = Number(uSnap.get("depositBalance") || 0);
-      const curBon = Number(uSnap.get("bonusBalance") || 0);
-      const userPatch: Record<string, unknown> = {
-        depositBalance: Math.round((curDep + amount) * 100) / 100,
-        bonusBalance: Math.round((curBon + promoBonus) * 100) / 100,
-        updatedAt: serverTimestamp()
-      };
-
-      const refBonusInr = 25;
-      if (referrerSnap?.exists() && rSnap?.exists()) {
-        userPatch.referralRewarded = true;
-        const referrerRef = doc(db, "users", referrerSnap.id);
-        const refCurBon = Number(referrerSnap.get("bonusBalance") || 0);
-        tx.update(referrerRef, {
-          bonusBalance: Math.round((refCurBon + refBonusInr) * 100) / 100,
-          updatedAt: serverTimestamp()
-        });
-        tx.update(referralRef, {
-          status: "REWARDED",
-          qualifyingAmount: amount,
-          rewardAmountInr: refBonusInr,
-          qualifiedAt: serverTimestamp(),
-          rewardedAt: serverTimestamp()
-        });
-        tx.set(doc(collection(db, "transactions")), {
-          userId: referrerSnap.id,
-          type: "REFERRAL_BONUS",
-          walletBucket: "BONUS",
-          amount: refBonusInr,
-          tdsAmount: 0,
-          netAmount: refBonusInr,
-          referenceId: userId.slice(0, 24),
-          description: `Referral reward unlocked (+₹${refBonusInr} Bonus)`.slice(0, 250),
-          status: "COMPLETED",
-          createdAt: serverTimestamp()
-        });
-      }
-
-      tx.update(userRef, userPatch);
-
-      tx.set(doc(collection(db, "transactions")), {
-        userId,
-        type: "DEPOSIT",
-        walletBucket: "DEPOSIT",
-        amount,
-        tdsAmount: 0,
-        netAmount: amount,
-        referenceId: utrNumber.slice(0, 60) || depositId.slice(0, 24),
-        description: `Approved INR Deposit (Ref: ${utrNumber})`.slice(0, 250),
-        status: "APPROVED",
-        createdAt: serverTimestamp()
-      });
-
-      if (promoBonus > 0) {
-        tx.set(doc(collection(db, "transactions")), {
-          userId,
-          type: "PROMO_BONUS",
-          walletBucket: "BONUS",
-          amount: promoBonus,
-          tdsAmount: 0,
-          netAmount: promoBonus,
-          referenceId: promoCode || depositId.slice(0, 24),
-          description: `Deposit Promo Bonus (${promoCode || "OFFER"})`.slice(0, 250),
-          status: "COMPLETED",
-          createdAt: serverTimestamp()
-        });
-      }
-    }
-
-    tx.set(doc(collection(db, "audit_logs")), {
-      adminId: adminUid,
-      adminEmail,
-      action: approve ? "DEPOSIT_APPROVED" : "DEPOSIT_REJECTED",
-      targetUserId: userId,
-      details: `${approve ? "Approved" : "Rejected"} ₹${amount} (UTR: ${utrNumber}) | ${cleanRemark}`.slice(
-        0,
-        500
-      ),
-      createdAt: serverTimestamp()
-    });
-  });
 }
 
 export async function processWithdrawal(
@@ -313,83 +212,15 @@ export async function processWithdrawal(
   payoutUtr: string,
   remark: string
 ) {
-  const { uid: adminUid, email: adminEmail } = requireAdminAuth();
   const cleanUtr = payoutUtr.trim().slice(0, 100);
   if (approve && cleanUtr.length < 4) {
     throw new Error("Enter the manual Payout UTR / TxHash before approving.");
   }
-  const cleanRemark = (remark.trim() || (approve ? "Paid manually" : "Rejected & refunded")).slice(
-    0,
-    200
+  await callAdminFunction(
+    "adminProcessWithdrawal",
+    { withdrawalId, approve, payoutUtr: cleanUtr, remark },
+    "Failed to process withdrawal."
   );
-  const wdRef = doc(db, "withdrawals", withdrawalId);
-
-  await runTransaction(db, async (tx) => {
-    const wSnap = await tx.get(wdRef);
-    if (!wSnap.exists()) throw new Error("Withdrawal request not found.");
-    if (wSnap.get("status") !== "PENDING") {
-      throw new Error("Withdrawal request already processed.");
-    }
-
-    const userId = String(wSnap.get("userId") || "");
-    const grossAmount = Number(wSnap.get("grossAmount") || 0);
-    const netPayout = Number(wSnap.get("netPayoutAmount") || 0);
-    const tdsAmount = Number(wSnap.get("tdsAmount") || 0);
-    const userRef = doc(db, "users", userId);
-    const uSnap = await tx.get(userRef);
-
-    tx.update(wdRef, {
-      status: approve ? "APPROVED" : "REJECTED",
-      payoutUtr: approve ? cleanUtr : "",
-      adminRemark: cleanRemark,
-      updatedAt: serverTimestamp()
-    });
-
-    if (approve) {
-      tx.set(doc(collection(db, "transactions")), {
-        userId,
-        type: "WITHDRAWAL",
-        walletBucket: "WINNING",
-        amount: grossAmount,
-        tdsAmount,
-        netAmount: netPayout,
-        referenceId: cleanUtr.slice(0, 60),
-        description: `Payout Sent ₹${netPayout} (UTR: ${cleanUtr})`.slice(0, 250),
-        status: "APPROVED",
-        createdAt: serverTimestamp()
-      });
-    } else if (uSnap.exists()) {
-      const curWin = Number(uSnap.get("winningBalance") || 0);
-      tx.update(userRef, {
-        winningBalance: Math.round((curWin + grossAmount) * 100) / 100,
-        updatedAt: serverTimestamp()
-      });
-      tx.set(doc(collection(db, "transactions")), {
-        userId,
-        type: "WITHDRAWAL_REFUND",
-        walletBucket: "WINNING",
-        amount: grossAmount,
-        tdsAmount: 0,
-        netAmount: grossAmount,
-        referenceId: withdrawalId.slice(0, 24),
-        description: `Withdrawal Rejected & Refunded: ${cleanRemark}`.slice(0, 250),
-        status: "COMPLETED",
-        createdAt: serverTimestamp()
-      });
-    }
-
-    tx.set(doc(collection(db, "audit_logs")), {
-      adminId: adminUid,
-      adminEmail,
-      action: approve ? "WITHDRAWAL_APPROVED" : "WITHDRAWAL_REJECTED",
-      targetUserId: userId,
-      details: `${approve ? `Paid ₹${netPayout} UTR:${cleanUtr}` : `Refunded ₹${grossAmount}`} | ${cleanRemark}`.slice(
-        0,
-        500
-      ),
-      createdAt: serverTimestamp()
-    });
-  });
 }
 
 export async function adminResetUserAvatar(targetUserId: string) {
@@ -506,65 +337,16 @@ export async function verifyTournamentPlayerClaim(params: {
   registrationId: string;
   verdict: "VERIFIED_WIN" | "VERIFIED_LOSS" | "FALSE_CLAIM";
 }) {
-  const { uid: adminUid, email: adminEmail } = requireAdminAuth();
-  const regRef = doc(db, "tournament_registrations", params.registrationId);
-
-  await runTransaction(db, async (tx) => {
-    const regSnap = await tx.get(regRef);
-    if (!regSnap.exists()) throw new Error("Player registration not found.");
-    const playerUid = String(regSnap.get("userId") || "");
-    const ign = String(regSnap.get("ign") || "Player");
-    const prevVerdict = String(regSnap.get("verificationStatus") || "PENDING");
-    const userRef = doc(db, "users", playerUid);
-    const uSnap = await tx.get(userRef);
-
-    tx.update(regRef, {
-      verificationStatus: params.verdict
-    });
-
-    if (params.verdict === "FALSE_CLAIM" && prevVerdict !== "FALSE_CLAIM" && uSnap.exists()) {
-      const nextWrong = Number(uSnap.get("wrongClaims") || 0) + 1;
-      const shouldBan = nextWrong >= 3;
-      const userPatch: Record<string, unknown> = {
-        wrongClaims: nextWrong,
-        updatedAt: serverTimestamp()
-      };
-      if (shouldBan) {
-        userPatch.accountStatus = "BANNED";
-        userPatch.banReason = "3 wrong tournament result declarations";
-      }
-      tx.update(userRef, userPatch);
-
-      tx.set(doc(collection(db, "notifications")), {
-        userId: playerUid,
-        title: shouldBan ? "Account Banned" : `Wrong Result Strike (${nextWrong}/3)`,
-        body: shouldBan
-          ? "Your account was banned after 3 wrong tournament result declarations."
-          : `Admin marked your tournament claim (${ign}) as false. Strike ${nextWrong}/3.`,
-        type: "STRIKE",
-        read: false,
-        createdAt: serverTimestamp()
-      });
-
-      tx.set(doc(collection(db, "audit_logs")), {
-        adminId: adminUid,
-        adminEmail,
-        action: shouldBan ? "AUTO_BANNED_3_STRIKES" : "FALSE_CLAIM_STRIKE",
-        targetUserId: playerUid,
-        details: `${ign} wrong claim #${nextWrong} on tournament ${params.tournamentId}`.slice(0, 500),
-        createdAt: serverTimestamp()
-      });
-    } else {
-      tx.set(doc(collection(db, "audit_logs")), {
-        adminId: adminUid,
-        adminEmail,
-        action: "TOURNAMENT_CLAIM_VERIFIED",
-        targetUserId: playerUid,
-        details: `Marked ${ign} (${params.registrationId}) as ${params.verdict}`.slice(0, 500),
-        createdAt: serverTimestamp()
-      });
-    }
-  });
+  await callAdminFunction(
+    "adminSetTournamentResult",
+    {
+      mode: "VERIFY_CLAIM",
+      tournamentId: params.tournamentId,
+      registrationId: params.registrationId,
+      verdict: params.verdict
+    },
+    "Failed to verify tournament claim."
+  );
 }
 
 export async function distributeTournamentPrize(
@@ -575,150 +357,32 @@ export async function distributeTournamentPrize(
   prizeInr: number,
   resultSummary: string
 ) {
-  const { uid: adminUid, email: adminEmail } = requireAdminAuth();
-  const regRef = doc(db, "tournament_registrations", registrationId);
-  const tourneyRef = doc(db, "tournaments", tournamentId);
-  const currentWeek = getCurrentWeekKey();
-  const cleanPos = Math.min(200, Math.max(0, Math.floor(position)));
-  const cleanKills = Math.max(0, Math.floor(kills));
-  const cleanPrize = Math.max(0, Math.round(prizeInr * 100) / 100);
-
-  await runTransaction(db, async (tx) => {
-    const regSnap = await tx.get(regRef);
-    const tourneySnap = await tx.get(tourneyRef);
-    if (!regSnap.exists() || !tourneySnap.exists()) {
-      throw new Error("Registration or tournament missing.");
-    }
-
-    const winnerUid = String(regSnap.get("userId") || "");
-    const ign = String(regSnap.get("ign") || "");
-    const userRef = doc(db, "users", winnerUid);
-    const userSnap = await tx.get(userRef);
-    if (!userSnap.exists()) throw new Error("Winner account missing.");
-
-    const curWin = Number(userSnap.get("winningBalance") || 0);
-    const curWonTotal = Number(userSnap.get("coinsWon") || 0);
-    const curMatchesWon = Number(userSnap.get("matchesWon") || 0);
-    const curTotalKills = Number(userSnap.get("totalKills") || 0);
-    const curXp = Number(userSnap.get("xp") || 0);
-    const curPlayed = Number(userSnap.get("matchesPlayed") || 0);
-    const prevWeekKey = String(userSnap.get("weekKey") || "");
-    const prevWeeklyWin = prevWeekKey === currentWeek ? Number(userSnap.get("weeklyWinnings") || 0) : 0;
-    const prevWeeklyKills = prevWeekKey === currentWeek ? Number(userSnap.get("weeklyKills") || 0) : 0;
-    const prevPrize = Number(regSnap.get("prizeWon") || 0);
-
-    const nextTotalWon = Math.round((curWonTotal + cleanPrize) * 100) / 100;
-    const nextMatchesWon = curMatchesWon + (cleanPos === 1 || cleanPrize > 0 ? 1 : 0);
-    const nextTotalKills = curTotalKills + cleanKills;
-    const nextWeeklyWin = Math.round((prevWeeklyWin + cleanPrize) * 100) / 100;
-    const nextWeeklyKills = prevWeeklyKills + cleanKills;
-    const nextXp = curXp + (cleanPos === 1 ? 100 : 40) + cleanKills * 5;
-
-    tx.update(userRef, {
-      winningBalance: Math.round((curWin + cleanPrize) * 100) / 100,
-      coinsWon: nextTotalWon,
-      matchesWon: nextMatchesWon,
-      totalKills: nextTotalKills,
-      weeklyWinnings: nextWeeklyWin,
-      weeklyKills: nextWeeklyKills,
-      weekKey: currentWeek,
-      xp: nextXp,
-      updatedAt: serverTimestamp()
-    });
-
-    const boardData: Record<string, unknown> = {
-      userId: winnerUid,
-      name: String(userSnap.get("name") || "Player"),
-      avatarUrl: String(userSnap.get("avatarUrl") || ""),
-      ign: String(userSnap.get("ffIgn") || ign),
-      ffUid: String(userSnap.get("ffUid") || regSnap.get("uid") || ""),
-      xp: nextXp,
-      level: getUserLevel(nextXp).level,
-      matchesPlayed: curPlayed,
-      matchesWon: nextMatchesWon,
-      totalKills: nextTotalKills,
-      coinsWon: nextTotalWon,
-      weeklyWinnings: nextWeeklyWin,
-      weeklyKills: nextWeeklyKills,
-      weekKey: currentWeek,
-      updatedAt: serverTimestamp()
-    };
-    const pid = String(userSnap.get("publicId") || "");
-    if (pid) boardData.publicId = pid;
-    tx.set(doc(db, "leaderboard", winnerUid), boardData, { merge: true });
-
-    tx.update(regRef, {
-      position: cleanPos,
-      kills: cleanKills,
-      prizeWon: Math.round((prevPrize + cleanPrize) * 100) / 100,
-      verificationStatus: "VERIFIED_WIN"
-    });
-
-    const posTag = cleanPos > 0 ? `#${cleanPos} ` : "";
-    const tTitle = String(tourneySnap.get("title") || "Free Fire Match");
-    tx.update(tourneyRef, {
-      status: "COMPLETED",
-      winnerDeclaredAtMillis: Date.now(),
-      resultSummary: (
-        resultSummary.trim() || `${posTag}${ign} • ${cleanKills} kills • ₹${cleanPrize}`
-      ).slice(0, 500),
-      updatedAt: serverTimestamp()
-    });
-
-    if (cleanPrize > 0) {
-      tx.set(doc(collection(db, "transactions")), {
-        userId: winnerUid,
-        type: "TOURNAMENT_WIN",
-        walletBucket: "WINNING",
-        amount: cleanPrize,
-        tdsAmount: 0,
-        netAmount: cleanPrize,
-        referenceId: tournamentId.slice(0, 24),
-        description: `${posTag}Prize in ${tTitle} (${ign}, ${cleanKills} kills)`.slice(
-          0,
-          250
-        ),
-        status: "COMPLETED",
-        createdAt: serverTimestamp()
-      });
-    }
-
-    tx.set(doc(collection(db, "notifications")), {
-      userId: winnerUid,
-      title: `Winner Declared: ${tTitle}`,
-      body: `Congratulations ${ign}! You placed ${posTag || "Winner"} with ${cleanKills} kills and won ₹${cleanPrize} in your Winning Balance.`,
-      type: "TOURNAMENT_WIN",
-      read: false,
-      createdAt: serverTimestamp()
-    });
-
-    tx.set(doc(collection(db, "public_activity")), {
-      maskedId: maskArn(String(userSnap.get("publicId") || ""), winnerUid),
-      actionText: `won ₹${Math.round(cleanPrize)} in ${tTitle}`.slice(0, 120),
-      amountInr: cleanPrize,
-      category: "TOURNAMENT",
-      createdAt: serverTimestamp()
-    });
-
-    tx.set(doc(collection(db, "audit_logs")), {
-      adminId: adminUid,
-      adminEmail,
-      action: "PRIZE_DISTRIBUTED",
-      targetUserId: winnerUid,
-      details: `${posTag}Credited ₹${cleanPrize} to ${ign} (${cleanKills} kills)`.slice(0, 500),
-      createdAt: serverTimestamp()
-    });
-  });
+  await callAdminFunction(
+    "adminSetTournamentResult",
+    {
+      mode: "DISTRIBUTE_PRIZE",
+      tournamentId,
+      registrationId,
+      position,
+      kills,
+      prizeAmount: prizeInr,
+      resultSummary
+    },
+    "Failed to distribute tournament prize."
+  );
 }
 
 export async function adminToggleBan(targetUserId: string, ban: boolean) {
-  requireAdminAuth();
-  const next = ban ? "BANNED" : "ACTIVE";
-  await updateDoc(doc(db, "users", targetUserId), {
-    accountStatus: next,
-    updatedAt: serverTimestamp()
-  });
-  await writeAuditLog(ban ? "USER_BANNED" : "USER_UNBANNED", targetUserId, `Set accountStatus -> ${next}`);
+  await callAdminFunction(
+    "adminBanUser",
+    {
+      targetUserId,
+      action: ban ? "BLOCK" : "UNBLOCK",
+      ban,
+      reason: ban ? "Blocked by Admin" : ""
+    },
+    "Failed to update user ban status."
+  );
 }
 
 export async function adminAdjustUserCoins(
@@ -726,79 +390,21 @@ export async function adminAdjustUserCoins(
   deltaInr: number,
   reason: string
 ) {
-  const { uid: adminUid, email: adminEmail } = requireAdminAuth();
   const cleanReason = reason.trim();
   if (cleanReason.length < 3) throw new Error("Enter a reason (min 3 characters).");
   const amt = Math.round(deltaInr);
   if (amt === 0) throw new Error("Enter a non-zero INR amount.");
 
-  await runTransaction(db, async (tx) => {
-    const userRef = doc(db, "users", targetUserId);
-    const snap = await tx.get(userRef);
-    if (!snap.exists()) throw new Error("Player not found.");
-
-    if (amt > 0) {
-      const curBon = Number(snap.get("bonusBalance") || 0);
-      tx.update(userRef, {
-        bonusBalance: curBon + amt,
-        updatedAt: serverTimestamp()
-      });
-      tx.set(doc(collection(db, "transactions")), {
-        userId: targetUserId,
-        type: "ADMIN_BONUS",
-        walletBucket: "BONUS",
-        amount: amt,
-        tdsAmount: 0,
-        netAmount: amt,
-        referenceId: `ADM-${Date.now().toString().slice(-6)}`,
-        description: `Admin Grant: ${cleanReason}`.slice(0, 250),
-        status: "COMPLETED",
-        createdAt: serverTimestamp()
-      });
-    } else {
-      const deduct = Math.abs(amt);
-      let bon = Number(snap.get("bonusBalance") || 0);
-      let dep = Number(snap.get("depositBalance") || 0);
-      let win = Number(snap.get("winningBalance") || 0);
-      let rem = deduct;
-      const dBon = Math.min(bon, rem);
-      bon -= dBon;
-      rem -= dBon;
-      const dDep = Math.min(dep, rem);
-      dep -= dDep;
-      rem -= dDep;
-      const dWin = Math.min(win, rem);
-      win -= dWin;
-
-      tx.update(userRef, {
-        bonusBalance: bon,
-        depositBalance: dep,
-        winningBalance: win,
-        updatedAt: serverTimestamp()
-      });
-      tx.set(doc(collection(db, "transactions")), {
-        userId: targetUserId,
-        type: "ADMIN_ADJUSTMENT",
-        walletBucket: "BONUS",
-        amount: deduct,
-        tdsAmount: 0,
-        netAmount: deduct,
-        referenceId: `ADM-${Date.now().toString().slice(-6)}`,
-        description: `Admin Deduction: ${cleanReason}`.slice(0, 250),
-        status: "COMPLETED",
-        createdAt: serverTimestamp()
-      });
-    }
-
-    tx.set(doc(collection(db, "audit_logs")), {
-      adminId: adminUid,
-      adminEmail,
-      action: amt > 0 ? "INR_ADDED" : "INR_DEDUCTED",
+  await callAdminFunction(
+    "adminCreditWallet",
+    {
+      mode: "ADJUST_INR",
       targetUserId,
-      details: `${amt > 0 ? "+" : ""}₹${amt} | ${cleanReason}`.slice(0, 500),
-      createdAt: serverTimestamp()
-    });
-  });
+      deltaInr: amt,
+      reason: cleanReason
+    },
+    "Failed to adjust user balance."
+  );
 }
 
 export async function createAnnouncement(
@@ -925,174 +531,27 @@ export function summarizePool(gameType: string, entries: GameEntry[]) {
 }
 
 export async function settleGameRound(roundId: string, winningOutcome: string, isAuto = false) {
-  requireAdminAuth();
   const raw = winningOutcome.trim().toUpperCase();
-  if (!raw) throw new Error("Enter winning outcome.");
+  if (!raw && !isAuto) throw new Error("Enter winning outcome.");
 
-  const roundRef = doc(db, "game_rounds", roundId);
-  const entriesSnap = await getDocs(
-    query(collection(db, "game_entries"), where("roundId", "==", roundId))
+  const res = await callAdminFunction<{ winningOutcome?: string }>(
+    "settleExpiredGameRounds",
+    {
+      roundId,
+      autoLeastPayout: Boolean(isAuto),
+      winningOutcome: raw
+    },
+    "Failed to settle round."
   );
-
-  let resolved = raw;
-  await runTransaction(db, async (tx) => {
-    const rSnap = await tx.get(roundRef);
-    if (!rSnap.exists()) throw new Error("Round missing.");
-    if (rSnap.get("status") === "SETTLED") throw new Error("Round already settled.");
-    const gameType = String(rSnap.get("gameType") || "BIG_SMALL");
-    let clean = raw;
-    let sizeKey = "";
-    let colorMatches: string[] = [];
-
-    if (gameType === "BIG_SMALL") {
-      if (/^[0-9]$/.test(raw)) sizeKey = parseInt(raw, 10) >= 5 ? "BIG" : "SMALL";
-      else if (raw === "BIG" || raw === "SMALL") sizeKey = raw;
-      else throw new Error("Enter 0–9, BIG, or SMALL.");
-    } else if (gameType === "COLOR_PREDICTION") {
-      if (/^[0-9]$/.test(raw)) {
-        const d = parseInt(raw, 10);
-        colorMatches = [d % 2 === 1 ? "GREEN" : "RED"];
-        if (d === 0 || d === 5) colorMatches.push("VIOLET");
-      } else if (["GREEN", "RED", "VIOLET"].includes(raw)) colorMatches = [raw];
-      else throw new Error("Enter 0–9, GREEN, RED, or VIOLET.");
-    } else {
-      const d = raw.replace(/\D/g, "");
-      if (d.length < 1 || d.length > 2) throw new Error("Enter 2-digit number 00–99.");
-      clean = d.padStart(2, "0");
-    }
-    resolved = clean;
-
-    const isWinner = (selRaw: string) => {
-      const s = selRaw.trim().toUpperCase();
-      if (gameType === "BIG_SMALL") return s === clean || (sizeKey !== "" && s === sizeKey);
-      if (gameType === "COLOR_PREDICTION") return s === clean || colorMatches.includes(s);
-      return s.padStart(2, "0") === clean;
-    };
-
-    const open = entriesSnap.docs.filter((d) => d.get("status") === "OPEN");
-    const wins = open.filter((d) => isWinner(String(d.get("selection") || "")));
-    const loses = open.filter((d) => !isWinner(String(d.get("selection") || "")));
-
-    const payoutByUser = new Map<string, number>();
-    for (const w of wins) {
-      const uid = String(w.get("userId") || "");
-      const pot = Number(w.get("potentialPayout") || 0);
-      if (uid && pot > 0) payoutByUser.set(uid, (payoutByUser.get(uid) || 0) + pot);
-    }
-
-    const userSnaps = new Map<string, Awaited<ReturnType<typeof tx.get>>>();
-    for (const uid of payoutByUser.keys()) {
-      userSnaps.set(uid, await tx.get(doc(db, "users", uid)));
-    }
-
-    tx.update(roundRef, {
-      status: "SETTLED",
-      settlementMode: isAuto ? "AUTO" : String(rSnap.get("settlementMode") || "AUTO"),
-      winningOutcome: clean,
-      updatedAt: serverTimestamp()
-    });
-    for (const w of wins) tx.update(w.ref, { status: "WON", payout: Number(w.get("potentialPayout") || 0) });
-    for (const l of loses) tx.update(l.ref, { status: "LOST", payout: 0 });
-
-    const currentWeek = getCurrentWeekKey();
-    for (const [uid, amt] of payoutByUser.entries()) {
-      const uSnap = userSnaps.get(uid);
-      if (uSnap?.exists()) {
-        const nextTotalWon = Math.round((Number(uSnap.get("coinsWon") || 0) + amt) * 100) / 100;
-        const nextMatchesWon = Number(uSnap.get("matchesWon") || 0) + 1;
-        const prevWk = String(uSnap.get("weekKey") || "");
-        const prevWkWin = prevWk === currentWeek ? Number(uSnap.get("weeklyWinnings") || 0) : 0;
-        const nextWkWin = Math.round((prevWkWin + amt) * 100) / 100;
-        const curXp = Number(uSnap.get("xp") || 0) + 20;
-
-        tx.update(uSnap.ref, {
-          winningBalance: Math.round((Number(uSnap.get("winningBalance") || 0) + amt) * 100) / 100,
-          coinsWon: nextTotalWon,
-          matchesWon: nextMatchesWon,
-          weeklyWinnings: nextWkWin,
-          weekKey: currentWeek,
-          xp: curXp,
-          updatedAt: serverTimestamp()
-        });
-
-        const lbPatch: Record<string, unknown> = {
-          userId: uid,
-          name: String(uSnap.get("name") || "Player"),
-          avatarUrl: String(uSnap.get("avatarUrl") || ""),
-          ign: String(uSnap.get("ffIgn") || ""),
-          ffUid: String(uSnap.get("ffUid") || ""),
-          xp: curXp,
-          level: getUserLevel(curXp).level,
-          matchesPlayed: Number(uSnap.get("matchesPlayed") || 0),
-          matchesWon: nextMatchesWon,
-          totalKills: Number(uSnap.get("totalKills") || 0),
-          coinsWon: nextTotalWon,
-          weeklyWinnings: nextWkWin,
-          weeklyKills: prevWk === currentWeek ? Number(uSnap.get("weeklyKills") || 0) : 0,
-          weekKey: currentWeek,
-          updatedAt: serverTimestamp()
-        };
-        const pid = String(uSnap.get("publicId") || "");
-        if (pid) lbPatch.publicId = pid;
-        tx.set(doc(db, "leaderboard", uid), lbPatch, { merge: true });
-
-        tx.set(doc(collection(db, "transactions")), {
-          userId: uid,
-          type: "GAME_WIN",
-          walletBucket: "WINNING",
-          amount: amt,
-          tdsAmount: 0,
-          netAmount: amt,
-          referenceId: roundId.slice(0, 24),
-          description: `Won ${gameType} (#${clean})`,
-          status: "COMPLETED",
-          createdAt: serverTimestamp()
-        });
-
-        tx.set(doc(collection(db, "notifications")), {
-          userId: uid,
-          title: `You Won ${gameType.replace(/_/g, " ")}!`,
-          body: `Outcome #${clean} hit! ₹${Math.round(amt)} added to your Winning Balance.`,
-          type: "GAME_WIN",
-          read: false,
-          createdAt: serverTimestamp()
-        });
-
-        tx.set(doc(collection(db, "public_activity")), {
-          maskedId: maskArn(pid, uid),
-          actionText: `won ₹${Math.round(amt)} in ${gameType.replace(/_/g, " ")} (#${clean})`.slice(0, 120),
-          amountInr: amt,
-          category: "WIN",
-          createdAt: serverTimestamp()
-        });
-      }
-    }
-  });
-
-  await writeAuditLog("GAME_ROUND_SETTLED", "SYSTEM", `Settled ${roundId} -> ${resolved}`);
-  return resolved;
+  return String(res.winningOutcome || raw);
 }
 
 export async function triggerAutoSettleExpired() {
-  requireAdminAuth();
-  try {
-    const fn = httpsCallable(functions, "settleExpiredGameRounds");
-    await fn({});
-    return;
-  } catch {
-    // Fallback
-  }
-  const openSnap = await getDocs(query(collection(db, "game_rounds"), where("status", "==", "OPEN")));
-  const now = Date.now();
-  for (const d of openSnap.docs) {
-    const endsAt = Number(d.get("endsAtMillis") || 0);
-    if (endsAt > 0 && endsAt <= now) {
-      const eSnap = await getDocs(query(collection(db, "game_entries"), where("roundId", "==", d.id)));
-      const list = eSnap.docs.map((x) => ({ id: x.id, ...(x.data() as Omit<GameEntry, "id">) }));
-      const sum = summarizePool(String(d.get("gameType") || "BIG_SMALL"), list);
-      await settleGameRound(d.id, sum.leastOutcome, true).catch(() => {});
-    }
-  }
+  await callAdminFunction(
+    "settleExpiredGameRounds",
+    {},
+    "Failed to settle expired rounds."
+  );
 }
 
 export async function loadUserTransactionsAdmin(userId: string) {

@@ -91,7 +91,7 @@ define(['./workbox-a78cd035'], (function (workbox) { 'use strict';
     "revision": "95ce2ec90d59e6ee3b6101e11a7594c6"
   }, {
     "url": "index.html",
-    "revision": "690a3b0830caef3867e9959c1016e164"
+    "revision": "014d5ecb04aba8a208ca506be8be2a73"
   }, {
     "url": "admin-manifest.webmanifest",
     "revision": "db99120b9fb77ca038d3265ddd60c270"
@@ -102,13 +102,13 @@ define(['./workbox-a78cd035'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-BBnX5xw4.js",
     "revision": null
   }, {
-    "url": "assets/web-seiOq_Rq.js",
+    "url": "assets/web-DCkXEryz.js",
     "revision": null
   }, {
     "url": "assets/index-rcf6ygY5.css",
     "revision": null
   }, {
-    "url": "assets/index-Dqmj_K-e.js",
+    "url": "assets/index-Dfq3fE9-.js",
     "revision": null
   }, {
     "url": "icons/maskable-512.png",
@@ -161,7 +161,7 @@ define(['./workbox-a78cd035'], (function (workbox) { 'use strict';
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
-    denylist: [/^\/api\//, /^\/\.well-known\//]
+    denylist: [/^\/api\//, /^\/\.well-known\//, /^\/\.netlify\//]
   }));
   workbox.registerRoute(/\.(?:png|jpg|jpeg|webp|svg|woff2)$/i, new workbox.StaleWhileRevalidate({
     "cacheName": "arenora-static-assets",
@@ -170,7 +170,7 @@ define(['./workbox-a78cd035'], (function (workbox) { 'use strict';
       maxAgeSeconds: 2592000
     })]
   }), 'GET');
-  workbox.registerRoute(/^https:\/\/(?:firestore\.googleapis\.com|.*cloudfunctions\.net)\/.*/i, new workbox.NetworkFirst({
+  workbox.registerRoute(/^https:\/\/firestore\.googleapis\.com\/.*/i, new workbox.NetworkFirst({
     "cacheName": "arenora-live-api",
     "networkTimeoutSeconds": 8,
     plugins: [new workbox.ExpirationPlugin({

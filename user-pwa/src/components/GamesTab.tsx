@@ -205,6 +205,9 @@ export function GamesTab({
     setSubView("PLAY");
     if (activeGame === "BIG_SMALL") setSelectedPick("BIG");
     if (activeGame === "COLOR_PREDICTION") setSelectedPick("GREEN");
+    if (activeGame) {
+      ensureLiveLobbiesAndSettle().catch(() => {});
+    }
   }, [activeGame]);
 
   const bsRound = rounds.find((r) => r.status === "OPEN" && r.gameType === "BIG_SMALL");

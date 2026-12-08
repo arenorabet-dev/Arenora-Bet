@@ -52,6 +52,8 @@ export default defineConfig({
       },
       workbox: {
         cleanupOutdatedCaches: true,
+        navigateFallback: `${basePath}index.html`,
+        navigateFallbackDenylist: [/^\/api\//, /^\/\.well-known\//, /^\/\.netlify\//],
         globPatterns: ["**/*.{js,css,html,ico,png,webp,svg,webmanifest}"],
         runtimeCaching: [
           {
@@ -66,7 +68,7 @@ export default defineConfig({
             }
           },
           {
-            urlPattern: /^https:\/\/(?:firestore\.googleapis\.com|.*cloudfunctions\.net)\/.*/i,
+            urlPattern: /^https:\/\/firestore\.googleapis\.com\/.*/i,
             handler: "NetworkFirst",
             options: {
               cacheName: "arenora-admin-api",

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { collection, getDocs, query, where } from "firebase/firestore";
+import { collection, getDocs, limit, query, where } from "firebase/firestore";
 import {
   CheckCircle2,
   Clock,
@@ -87,7 +87,11 @@ export function TournamentDetailModal({
     const mine = myRegistrations.filter((r) => r.tournamentId === tournament.id);
     setPlayers(mine);
     getDocs(
-      query(collection(db, "tournament_registrations"), where("tournamentId", "==", tournament.id))
+      query(
+        collection(db, "tournament_registrations"),
+        where("tournamentId", "==", tournament.id),
+        limit(50)
+      )
     )
       .then((snap) => {
         if (!snap.empty) {

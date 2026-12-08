@@ -27,4 +27,9 @@ user-pwa/android/app/build/
 user-pwa/android/local.properties
 release-artifacts/
 *-debug.log
-
+node_modules/
+.netlify/
+.env.*
+!.env.example
+*service-account*.json
+*firebase-adminsdk*.json

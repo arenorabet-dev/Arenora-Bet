@@ -1,10 +1,11 @@
 import { initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from "firebase/firestore";
-import { getFunctions } from "firebase/functions";
 
 const envVal = (v: unknown, fallback: string) =>
   typeof v === "string" && v.trim().length > 0 ? v.trim() : fallback;
+
+const stripTrailingSlash = (url: string) => url.replace(/\/+$/, "");
 
 const firebaseConfig = {
   apiKey: envVal(import.meta.env.VITE_FIREBASE_API_KEY, "AIzaSyC1QYFbqx-BLyM5YNM76TBtYUZuwdG8O20"),
@@ -20,9 +21,20 @@ export const FIRESTORE_DATABASE_ID = envVal(
   "ai-studio-android-arenora-891d625d-9f90-452c-a3fe-59115b766898"
 );
 
+const explicitSiteOrigin = stripTrailingSlash(envVal(import.meta.env.VITE_NETLIFY_SITE_URL, ""));
+const defaultFunctionsBase = explicitSiteOrigin
+  ? `${explicitSiteOrigin}/.netlify/functions`
+  : "/.netlify/functions";
+
+export const FUNCTIONS_BASE_URL = stripTrailingSlash(
+  envVal(
+    import.meta.env.VITE_NETLIFY_FUNCTIONS_BASE_URL,
+    envVal(import.meta.env.VITE_FUNCTIONS_BASE_URL, defaultFunctionsBase)
+  )
+);
+
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const functions = getFunctions(app);
 export const db = initializeFirestore(
   app,
   {

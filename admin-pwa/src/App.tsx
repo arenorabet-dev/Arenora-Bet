@@ -140,12 +140,12 @@ export default function App() {
         onErr("Platform config")
       ),
       onSnapshot(
-        query(collection(db, "announcements"), orderBy("createdAt", "desc")),
+        query(collection(db, "announcements"), orderBy("createdAt", "desc"), limit(25)),
         (s) => setAnnouncements(s.docs.map((d) => ({ id: d.id, ...d.data() } as Announcement))),
         onErr("Announcements")
       ),
       onSnapshot(
-        collection(db, "promo_codes"),
+        query(collection(db, "promo_codes"), limit(50)),
         (s) =>
           setPromoCodes(
             s.docs
@@ -155,7 +155,7 @@ export default function App() {
         onErr("Promo codes")
       ),
       onSnapshot(
-        collection(db, "deposits"),
+        query(collection(db, "deposits"), orderBy("createdAt", "desc"), limit(120)),
         (s) =>
           setDeposits(
             s.docs
@@ -165,7 +165,7 @@ export default function App() {
         onErr("Deposits")
       ),
       onSnapshot(
-        collection(db, "withdrawals"),
+        query(collection(db, "withdrawals"), orderBy("createdAt", "desc"), limit(120)),
         (s) =>
           setWithdrawals(
             s.docs
@@ -175,27 +175,27 @@ export default function App() {
         onErr("Withdrawals")
       ),
       onSnapshot(
-        query(collection(db, "tournaments"), orderBy("createdAt", "desc")),
+        query(collection(db, "tournaments"), orderBy("createdAt", "desc"), limit(60)),
         (s) => setTournaments(s.docs.map((d) => ({ id: d.id, ...d.data() } as Tournament))),
         onErr("Tournaments")
       ),
       onSnapshot(
-        collection(db, "tournament_registrations"),
+        query(collection(db, "tournament_registrations"), limit(200)),
         (s) => setRegistrations(s.docs.map((d) => ({ id: d.id, ...d.data() } as TournamentRegistration))),
         onErr("Registrations")
       ),
       onSnapshot(
-        query(collection(db, "game_rounds"), orderBy("createdAt", "desc")),
+        query(collection(db, "game_rounds"), orderBy("createdAt", "desc"), limit(50)),
         (s) => setRounds(s.docs.map((d) => ({ id: d.id, ...d.data() } as GameRound))),
         onErr("Game rounds")
       ),
       onSnapshot(
-        collection(db, "game_entries"),
+        query(collection(db, "game_entries"), orderBy("createdAt", "desc"), limit(150)),
         (s) => setEntries(s.docs.map((d) => ({ id: d.id, ...d.data() } as GameEntry))),
         onErr("Game entries")
       ),
       onSnapshot(
-        collection(db, "users"),
+        query(collection(db, "users"), limit(200)),
         (s) => setUsers(s.docs.map((d) => ({ id: d.id, ...d.data() } as UserProfile))),
         onErr("Users")
       ),
@@ -205,7 +205,7 @@ export default function App() {
         onErr("Referral settings")
       ),
       onSnapshot(
-        collection(db, "referrals"),
+        query(collection(db, "referrals"), limit(150)),
         (s) =>
           setReferrals(
             s.docs
@@ -215,7 +215,7 @@ export default function App() {
         onErr("Referrals")
       ),
       onSnapshot(
-        collection(db, "support_tickets"),
+        query(collection(db, "support_tickets"), orderBy("createdAt", "desc"), limit(100)),
         (s) =>
           setTickets(
             s.docs

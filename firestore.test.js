@@ -126,7 +126,8 @@ test("Signed-in user works immediately without email verification and only areno
       })
     )
   );
-  await assertSucceeds(
+  // Direct client deposit creation is blocked (must go through submitManualDeposit Netlify Function)
+  await assertFails(
     bobDb.collection("deposits").doc("dep_no_email_verify").set({
       userId: BOB_UID,
       userName: "Bob Player",
@@ -141,6 +142,23 @@ test("Signed-in user works immediately without email verification and only areno
       updatedAt: now,
     })
   );
+  // Server/Admin writes deposit & Bob can read his own deposit
+  await assertSucceeds(
+    adminDb.collection("deposits").doc("dep_no_email_verify").set({
+      userId: BOB_UID,
+      userName: "Bob Player",
+      amount: 500,
+      utrNumber: "412345678901",
+      upiIdUsed: "arenora@upi",
+      promoCode: "WELCOME50",
+      promoBonusAmount: 50,
+      status: "PENDING",
+      adminRemark: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("deposits").doc("dep_no_email_verify").get());
 
   // Regular user cannot create promo code or list users even if an admins doc exists
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
@@ -180,7 +198,7 @@ test("Signed-in user works immediately without email verification and only areno
   await assertSucceeds(bobDb.collection("promo_codes").get());
 });
 
-test("Withdrawals work without KYC and Admin can manage banners, tournaments with images & delete users", async () => {
+test("Direct client withdrawals are blocked while Admin/Server writes work and Admin can manage banners, tournaments & delete users", async () => {
   const now = pastDate(5000);
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
@@ -192,8 +210,8 @@ test("Withdrawals work without KYC and Admin can manage banners, tournaments wit
   const aliceDb = signedInAlice();
   const adminDb = adminContext().firestore();
 
-  // Withdrawal succeeds even with kycStatus = UNVERIFIED
-  await assertSucceeds(
+  // Direct client withdrawal creation is blocked (must go through requestManualWithdrawal Netlify Function)
+  await assertFails(
     aliceDb.collection("withdrawals").doc("wd_nokyc_1").set({
       userId: ALICE_UID,
       userName: "Alice Gamer",
@@ -211,6 +229,26 @@ test("Withdrawals work without KYC and Admin can manage banners, tournaments wit
       updatedAt: now,
     })
   );
+  // Server/Admin writes withdrawal without KYC & Alice can read it
+  await assertSucceeds(
+    adminDb.collection("withdrawals").doc("wd_nokyc_1").set({
+      userId: ALICE_UID,
+      userName: "Alice Gamer",
+      grossAmount: 500,
+      tdsAmount: 150,
+      netPayoutAmount: 350,
+      payoutMethod: "UPI",
+      upiId: "alice@okaxis",
+      bankAccount: "",
+      bankIfsc: "",
+      status: "PENDING",
+      payoutUtr: "",
+      adminRemark: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("withdrawals").doc("wd_nokyc_1").get());
 
   // Alice cannot self-credit depositBalance or set future timestamp
   await assertFails(
@@ -263,12 +301,13 @@ test("Withdrawals work without KYC and Admin can manage banners, tournaments wit
   await assertSucceeds(adminDb.collection("users").doc(ALICE_UID).delete());
 });
 
-test("Signed-in users can open Big/Small 3m, Color Prediction 3m & Gali/Disawar slots, cannot settle", async () => {
+test("Only Admin/Server can create or settle game_rounds; non-admins can read but cannot write", async () => {
   const now = pastDate(1000);
   const aliceDb = signedInAlice();
   const adminDb = adminContext().firestore();
 
-  await assertSucceeds(
+  // Regular user cannot create or modify game_rounds (must run via ensureActiveGameLobbies)
+  await assertFails(
     aliceDb.collection("game_rounds").doc("BS_20261129_100").set({
       gameType: "BIG_SMALL",
       market: "BS_3M",
@@ -288,7 +327,7 @@ test("Signed-in users can open Big/Small 3m, Color Prediction 3m & Gali/Disawar 
   );
 
   await assertSucceeds(
-    aliceDb.collection("game_rounds").doc("CP_20261129_100").set({
+    adminDb.collection("game_rounds").doc("CP_20261129_100").set({
       gameType: "COLOR_PREDICTION",
       market: "CP_3M",
       title: "Color Prediction 3-Min",
@@ -305,6 +344,7 @@ test("Signed-in users can open Big/Small 3m, Color Prediction 3m & Gali/Disawar 
       updatedAt: now,
     })
   );
+  await assertSucceeds(aliceDb.collection("game_rounds").doc("CP_20261129_100").get());
 
   // Non-admin cannot settle
   await assertFails(
@@ -362,7 +402,7 @@ test("Signed-in users can open Big/Small 3m, Color Prediction 3m & Gali/Disawar 
   );
 });
 
-test("Server-time gated Daily Reward, Lucky Spin, Booyah Quiz, Promo Claims, arena_config & leaderboard", async () => {
+test("Client cannot self-credit rewards/promo/leaderboard stats; server/admin writes & profile-only leaderboard updates succeed", async () => {
   const resolveOpts = { paths: [__dirname, "/usr/local/lib/node_modules/@firebase/rules-unit-testing/node_modules"] };
   const compat = require(require.resolve("firebase/compat/app", resolveOpts));
   require(require.resolve("firebase/compat/firestore", resolveOpts));
@@ -375,102 +415,42 @@ test("Server-time gated Daily Reward, Lucky Spin, Booyah Quiz, Promo Claims, are
     aliceDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID))
   );
 
-  // Unconditional self-credit must fail
+  // Direct self-credit & direct reward_claims / promo_claims client writes must fail
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       bonusBalance: 200,
       updatedAt: serverTs(),
     })
   );
-
-  // Atomic Daily Reward batch (reward_claims + users bonusBalance + transactions) succeeds
-  const dailyBatch = aliceDb.batch();
-  dailyBatch.set(aliceDb.collection("reward_claims").doc(ALICE_UID), {
-    userId: ALICE_UID,
-    lastClaimType: "DAILY",
-    lastCoins: 100,
-    lastClaimedAt: serverTs(),
-    lastDailyAt: serverTs(),
-    streak: 1,
-  });
-  dailyBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
-    bonusBalance: 100,
-    xp: 25,
-    coinsWon: 100,
-    updatedAt: serverTs(),
-  });
-  dailyBatch.set(aliceDb.collection("transactions").doc("tx_daily_1"), {
-    userId: ALICE_UID,
-    type: "DAILY_REWARD",
-    walletBucket: "BONUS",
-    amount: 100,
-    tdsAmount: 0,
-    netAmount: 100,
-    referenceId: "DAILY-1",
-    description: "Daily check-in reward",
-    status: "COMPLETED",
-    createdAt: serverTs(),
-  });
-  await assertSucceeds(dailyBatch.commit());
-
-  // Re-claiming daily reward within 20h must fail
-  const repeatBatch = aliceDb.batch();
-  repeatBatch.update(aliceDb.collection("reward_claims").doc(ALICE_UID), {
-    userId: ALICE_UID,
-    lastClaimType: "DAILY",
-    lastCoins: 100,
-    lastClaimedAt: serverTs(),
-    lastDailyAt: serverTs(),
-    streak: 2,
-  });
-  repeatBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
-    bonusBalance: 200,
-    xp: 50,
-    coinsWon: 200,
-    updatedAt: serverTs(),
-  });
-  await assertFails(repeatBatch.commit());
-
-  // Promo code creation by admin + atomic claim by Alice
-  await assertSucceeds(
-    adminDb.collection("promo_codes").doc("BOOST50").set({
-      code: "BOOST50",
-      description: "50 bonus coins",
-      bonusType: "FLAT",
-      bonusValue: 50,
-      minDeposit: 0,
-      maxBonus: 50,
-      maxUses: 10,
-      usedCount: 0,
-      active: true,
-      createdAt: now,
+  await assertFails(
+    aliceDb.collection("reward_claims").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      lastClaimType: "DAILY",
+      lastCoins: 100,
+      lastClaimedAt: serverTs(),
+      lastDailyAt: serverTs(),
+      streak: 1,
     })
   );
-  const promoBatch = aliceDb.batch();
-  promoBatch.set(aliceDb.collection("promo_claims").doc(`BOOST50_${ALICE_UID}`), {
-    userId: ALICE_UID,
-    code: "BOOST50",
-    bonusCoins: 50,
-    claimedAt: serverTs(),
-  });
-  promoBatch.update(aliceDb.collection("reward_claims").doc(ALICE_UID), {
-    userId: ALICE_UID,
-    lastClaimType: "PROMO",
-    lastCoins: 50,
-    lastClaimedAt: serverTs(),
-    lastPromoCode: "BOOST50",
-    streak: 1,
-  });
-  promoBatch.update(aliceDb.collection("promo_codes").doc("BOOST50"), {
-    usedCount: 1,
-  });
-  promoBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
-    bonusBalance: 150,
-    xp: 40,
-    coinsWon: 150,
-    updatedAt: serverTs(),
-  });
-  await assertSucceeds(promoBatch.commit());
+  await assertFails(
+    aliceDb.collection("transactions").doc("tx_daily_client").set({
+      userId: ALICE_UID,
+      type: "DAILY_REWARD",
+      walletBucket: "BONUS",
+      amount: 100,
+      tdsAmount: 0,
+      netAmount: 100,
+      referenceId: "DAILY-1",
+      description: "Daily check-in reward",
+      status: "COMPLETED",
+      createdAt: serverTs(),
+    })
+  );
+
+  // Locks & idempotency internal collections are completely blocked to clients
+  await assertFails(aliceDb.collection("locks").doc("lobby_sync").get());
+  await assertFails(aliceDb.collection("bet_idempotency").doc(`${ALICE_UID}_k1`).get());
+  await assertFails(aliceDb.collection("bet_idempotency").doc(`${ALICE_UID}_k1`).set({ uid: ALICE_UID }));
 
   // Admin writes arena_config; Alice can read but not write
   await assertSucceeds(
@@ -487,17 +467,42 @@ test("Server-time gated Daily Reward, Lucky Spin, Booyah Quiz, Promo Claims, are
     })
   );
 
-  // Leaderboard entry creation/update for own UID
+  // Leaderboard: Alice CANNOT create with inflated stats, CAN create with zero stats & update profile fields only
+  await assertFails(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      name: "Alice Gamer",
+      ign: "ALICE_FF",
+      xp: 999,
+      level: 5,
+      matchesPlayed: 10,
+      matchesWon: 8,
+      coinsWon: 5000,
+      updatedAt: serverTs(),
+    })
+  );
   await assertSucceeds(
     aliceDb.collection("leaderboard").doc(ALICE_UID).set({
       userId: ALICE_UID,
       name: "Alice Gamer",
       ign: "ALICE_FF",
-      xp: 40,
+      xp: 0,
       level: 1,
-      matchesPlayed: 2,
-      matchesWon: 1,
-      coinsWon: 150,
+      matchesPlayed: 0,
+      matchesWon: 0,
+      coinsWon: 0,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).update({
+      ign: "ALICE_PRO",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).update({
+      coinsWon: 1000,
       updatedAt: serverTs(),
     })
   );
@@ -677,7 +682,8 @@ test("Tournament result declarations, notifications, masked public_activity & de
       updatedAt: now,
     })
   );
-  await assertSucceeds(
+  // Direct client tournament registration / declaration mutation is blocked (runs via joinTournament & submitTournamentDeclaration Netlify Functions)
+  await assertFails(
     aliceDb.collection("tournament_registrations").doc(`ff_decl_1_${ALICE_UID}`).set({
       tournamentId: "ff_decl_1",
       userId: ALICE_UID,
@@ -691,25 +697,24 @@ test("Tournament result declarations, notifications, masked public_activity & de
       createdAt: now,
     })
   );
-  // WIN declaration without screenshot fails
-  await assertFails(
-    aliceDb.collection("tournament_registrations").doc(`ff_decl_1_${ALICE_UID}`).update({
-      declaredResult: "WIN",
-      resultScreenshotBase64: "",
-      declaredAtMillis: Date.now(),
+  await assertSucceeds(
+    adminDb.collection("tournament_registrations").doc(`ff_decl_1_${ALICE_UID}`).set({
+      tournamentId: "ff_decl_1",
+      userId: ALICE_UID,
+      userName: "Alice Gamer",
+      ign: "ALICE_FF",
+      uid: "12345678",
+      entryFeePaid: 50,
+      kills: 0,
+      prizeWon: 0,
+      declaredResult: "NONE",
+      createdAt: now,
     })
   );
-  // WIN declaration with screenshot succeeds once, then cannot be altered by user
-  await assertSucceeds(
+  await assertFails(
     aliceDb.collection("tournament_registrations").doc(`ff_decl_1_${ALICE_UID}`).update({
       declaredResult: "WIN",
       resultScreenshotBase64: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/",
-      declaredAtMillis: Date.now(),
-    })
-  );
-  await assertFails(
-    aliceDb.collection("tournament_registrations").doc(`ff_decl_1_${ALICE_UID}`).update({
-      declaredResult: "LOSS",
       declaredAtMillis: Date.now(),
     })
   );
@@ -747,7 +752,7 @@ test("Tournament result declarations, notifications, masked public_activity & de
   await assertFails(aliceDb.collection("notifications").doc("n_all").update({ read: true }));
   await assertFails(bobDb.collection("notifications").doc("n_alice").get());
 
-  // Masked public_activity: rejects email PII and non-admin WIN/GAME spoofing, accepts masked TOURNAMENT & admin GAME/WIN
+  // Masked public_activity: client cannot create directly; Admin SDK creates valid masked feed & users can read
   await assertFails(
     aliceDb.collection("public_activity").doc("act_bad").set({
       maskedId: "ARN***123",
@@ -758,16 +763,7 @@ test("Tournament result declarations, notifications, masked public_activity & de
     })
   );
   await assertFails(
-    aliceDb.collection("public_activity").doc("act_bad_win").set({
-      maskedId: "ARN***123",
-      actionText: "Won ₹50000 in Big/Small 3m",
-      amountInr: 50000,
-      category: "WIN",
-      createdAt: now,
-    })
-  );
-  await assertSucceeds(
-    aliceDb.collection("public_activity").doc("act_ok").set({
+    aliceDb.collection("public_activity").doc("act_client_tourney").set({
       maskedId: "ARN***123",
       actionText: "joined Bermuda Pro Solo",
       amountInr: 50,
@@ -784,6 +780,7 @@ test("Tournament result declarations, notifications, masked public_activity & de
       createdAt: now,
     })
   );
+  await assertSucceeds(aliceDb.collection("public_activity").doc("act_admin_game").get());
 
   // Device account cap (< 3 accounts per device)
   await assertSucceeds(
@@ -1020,7 +1017,7 @@ test("Atomic signup + real-money betting on Color Win, Big/Small & Gali succeeds
     })
   );
   await assertSucceeds(
-    aliceDb.collection("game_rounds").doc("CP_20261206_10").set({
+    adminDb.collection("game_rounds").doc("CP_20261206_10").set({
       gameType: "COLOR_PREDICTION",
       market: "CP_3M",
       title: "Color Win 3-Min",
@@ -1038,7 +1035,7 @@ test("Atomic signup + real-money betting on Color Win, Big/Small & Gali succeeds
     })
   );
   await assertSucceeds(
-    aliceDb.collection("game_rounds").doc("GALI_20261206").set({
+    adminDb.collection("game_rounds").doc("GALI_20261206").set({
       gameType: "NUMBER_DRAW",
       market: "GALI",
       title: "Gali Super Jodi",
@@ -1055,7 +1052,7 @@ test("Atomic signup + real-money betting on Color Win, Big/Small & Gali succeeds
     })
   );
 
-  // 3. Regular client cannot forge game_entries, GAME_ENTRY transactions, dailyBetTotal, or xp spoofing
+  // 3. Regular client cannot forge game_entries, GAME_ENTRY transactions, balance deductions, or xp spoofing
   await assertFails(
     aliceDb.collection("game_entries").doc("forged_bet_1").set({
       userId: ALICE_UID,
@@ -1099,25 +1096,22 @@ test("Atomic signup + real-money betting on Color Win, Big/Small & Gali succeeds
       depositBalance: 450,
       winningBalance: 0,
       bonusBalance: 100,
-      xp: 99999,
-      matchesPlayed: 1,
-      updatedAt: serverTs(),
-    })
-  );
-
-  // 4. Legitimate client Action 2 deduction (e.g., tournament join: bounded xp/matchesPlayed) succeeds
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      depositBalance: 450,
-      winningBalance: 0,
-      bonusBalance: 100,
       xp: 25,
       matchesPlayed: 1,
       updatedAt: serverTs(),
     })
   );
 
-  // 5. Server/Admin writes (placeGameBet Cloud Function Admin SDK equivalent) + owner read & cross-user isolation
+  // 4. Legitimate client Action 1 (profile / IGN / phone update) succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      ffIgn: "ALICE_PRO",
+      ffUid: "123456789",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // 5. Server/Admin writes (Netlify Functions Admin SDK equivalent) + owner read & cross-user isolation
   await assertSucceeds(
     adminDb.collection("users").doc(ALICE_UID).update({
       depositBalance: 370,

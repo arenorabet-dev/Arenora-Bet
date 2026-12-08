@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { User, onAuthStateChanged, signOut } from "firebase/auth";
-import { collection, doc, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import {
   Crown,
   Gamepad2,
@@ -142,6 +142,8 @@ export default function App() {
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
   const notifBootstrappedRef = useRef(false);
   const promptDeclarationShownRef = useRef<Set<string>>(new Set());
+  const lastStaticSyncRef = useRef<number>(0);
+  const lastRankSyncRef = useRef<number>(0);
 
   function notify(msg: string, isError = false) {
     setToast({ msg, isError });
@@ -200,13 +202,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    return onSnapshot(
-      doc(db, "app_config", "platform"),
-      (s) => {
-        setPlatformConfig(s.exists() ? ({ id: s.id, ...s.data() } as PlatformConfig) : null);
-      },
-      () => {}
-    );
+    let active = true;
+    getDoc(doc(db, "app_config", "platform"))
+      .then((s) => {
+        if (active) {
+          setPlatformConfig(s.exists() ? ({ id: s.id, ...s.data() } as PlatformConfig) : null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -223,6 +229,8 @@ export default function App() {
       seenNotifIdsRef.current.clear();
       notifBootstrappedRef.current = false;
       promptDeclarationShownRef.current.clear();
+      lastStaticSyncRef.current = 0;
+      lastRankSyncRef.current = 0;
       return;
     }
 
@@ -231,99 +239,109 @@ export default function App() {
     }
 
     setLoadingTransactions(true);
-    ensureLiveLobbiesAndSettle().catch(() => {});
-    const syncTimer = window.setInterval(() => {
-      ensureLiveLobbiesAndSettle().catch(() => {});
-    }, 60000);
-
+    let cancelled = false;
     const uid = user.uid;
-    const unsubs = [
-      onSnapshot(
-        doc(db, "admins", "primary"),
-        (s) => {
-          if (s.exists()) {
+
+    const loadStaticMetadata = async () => {
+      lastStaticSyncRef.current = Date.now();
+      await Promise.allSettled([
+        getDoc(doc(db, "admins", "primary")).then((s) => {
+          if (!cancelled && s.exists()) {
             setActiveAdminEmail((s.data() as { email?: string }).email);
             setAdminEpoch((n) => n + 1);
           }
-        },
-        () => {}
-      ),
+        }),
+        getDoc(doc(db, "app_config", "payments")).then((s) => {
+          if (!cancelled) setAppConfig(s.exists() ? ({ id: s.id, ...s.data() } as AppConfig) : null);
+        }),
+        getDoc(doc(db, "arena_config", "arena")).then((s) => {
+          if (!cancelled) setArenaConfig(s.exists() ? ({ id: s.id, ...s.data() } as ArenaConfig) : null);
+        }),
+        getDocs(query(collection(db, "announcements"), orderBy("createdAt", "desc"), limit(15))).then(
+          (s) => {
+            if (!cancelled) {
+              setAnnouncements(s.docs.map((d) => ({ id: d.id, ...d.data() } as Announcement)));
+            }
+          }
+        ),
+        getDocs(query(collection(db, "promo_codes"), limit(20))).then((s) => {
+          if (!cancelled) setPromoCodes(s.docs.map((d) => ({ id: d.id, ...d.data() } as PromoCode)));
+        }),
+        getDocs(query(collection(db, "leaderboard"), orderBy("coinsWon", "desc"), limit(25))).then((s) => {
+          if (!cancelled) setLeaderboard(s.docs.map((d) => ({ id: d.id, ...d.data() } as LeaderboardEntry)));
+        })
+      ]);
+    };
+
+    loadStaticMetadata().catch(() => {});
+
+    const unsubs = [
       onSnapshot(doc(db, "users", uid), (s) => {
         setProfile(s.exists() ? ({ id: s.id, ...s.data() } as UserProfile) : null);
       }),
-      onSnapshot(doc(db, "app_config", "payments"), (s) => {
-        setAppConfig(s.exists() ? ({ id: s.id, ...s.data() } as AppConfig) : null);
-      }),
-      onSnapshot(doc(db, "arena_config", "arena"), (s) => {
-        setArenaConfig(s.exists() ? ({ id: s.id, ...s.data() } as ArenaConfig) : null);
-      }),
-      onSnapshot(query(collection(db, "announcements"), orderBy("createdAt", "desc")), (s) =>
-        setAnnouncements(s.docs.map((d) => ({ id: d.id, ...d.data() } as Announcement)))
-      ),
-      onSnapshot(collection(db, "promo_codes"), (s) =>
-        setPromoCodes(s.docs.map((d) => ({ id: d.id, ...d.data() } as PromoCode)))
-      ),
-      onSnapshot(query(collection(db, "tournaments"), orderBy("createdAt", "desc")), (s) =>
+      onSnapshot(query(collection(db, "tournaments"), orderBy("createdAt", "desc"), limit(25)), (s) =>
         setTournaments(s.docs.map((d) => ({ id: d.id, ...d.data() } as Tournament)))
       ),
-      onSnapshot(query(collection(db, "tournament_registrations"), where("userId", "==", uid)), (s) =>
-        setRegistrations(s.docs.map((d) => ({ id: d.id, ...d.data() } as TournamentRegistration)))
-      ),
       onSnapshot(
-        query(collection(db, "tournament_registrations"), limit(200)),
-        (s) =>
-          setAllRegistrations(s.docs.map((d) => ({ id: d.id, ...d.data() } as TournamentRegistration))),
-        () => {}
+        query(collection(db, "tournament_registrations"), where("userId", "==", uid), limit(30)),
+        (s) => setRegistrations(s.docs.map((d) => ({ id: d.id, ...d.data() } as TournamentRegistration)))
       ),
-      onSnapshot(query(collection(db, "game_rounds"), orderBy("createdAt", "desc")), (s) =>
+      onSnapshot(query(collection(db, "game_rounds"), orderBy("createdAt", "desc"), limit(25)), (s) =>
         setRounds(s.docs.map((d) => ({ id: d.id, ...d.data() } as GameRound)))
       ),
-      onSnapshot(query(collection(db, "game_entries"), where("userId", "==", uid)), (s) =>
-        setMyEntries(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() } as GameEntry))
-            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
-        )
-      ),
-      onSnapshot(query(collection(db, "deposits"), where("userId", "==", uid)), (s) =>
-        setDeposits(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() } as DepositRequest))
-            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
-        )
-      ),
-      onSnapshot(query(collection(db, "withdrawals"), where("userId", "==", uid)), (s) =>
-        setWithdrawals(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() } as WithdrawalRequest))
-            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
-        )
-      ),
-      onSnapshot(query(collection(db, "transactions"), where("userId", "==", uid)), (s) => {
-        setTransactions(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() } as WalletTransaction))
-            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
-        );
-        setLoadingTransactions(false);
-      }),
       onSnapshot(
-        query(collection(db, "leaderboard"), orderBy("coinsWon", "desc"), limit(50)),
-        (s) => setLeaderboard(s.docs.map((d) => ({ id: d.id, ...d.data() } as LeaderboardEntry))),
-        () => {}
-      ),
-      onSnapshot(query(collection(db, "referrals"), where("referrerId", "==", uid)), (s) =>
-        setReferrals(s.docs.map((d) => ({ id: d.id, ...d.data() } as ReferralRecord)))
-      ),
-      onSnapshot(query(collection(db, "support_tickets"), where("userId", "==", uid)), (s) =>
-        setTickets(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() } as SupportTicket))
-            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
-        )
+        query(collection(db, "game_entries"), where("userId", "==", uid), limit(30)),
+        (s) =>
+          setMyEntries(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() } as GameEntry))
+              .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+          )
       ),
       onSnapshot(
-        query(collection(db, "notifications"), where("userId", "==", uid)),
+        query(collection(db, "deposits"), where("userId", "==", uid), limit(20)),
+        (s) =>
+          setDeposits(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() } as DepositRequest))
+              .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+          )
+      ),
+      onSnapshot(
+        query(collection(db, "withdrawals"), where("userId", "==", uid), limit(20)),
+        (s) =>
+          setWithdrawals(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() } as WithdrawalRequest))
+              .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+          )
+      ),
+      onSnapshot(
+        query(collection(db, "transactions"), where("userId", "==", uid), limit(30)),
+        (s) => {
+          setTransactions(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() } as WalletTransaction))
+              .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+          );
+          setLoadingTransactions(false);
+        }
+      ),
+      onSnapshot(
+        query(collection(db, "referrals"), where("referrerId", "==", uid), limit(30)),
+        (s) => setReferrals(s.docs.map((d) => ({ id: d.id, ...d.data() } as ReferralRecord)))
+      ),
+      onSnapshot(
+        query(collection(db, "support_tickets"), where("userId", "==", uid), limit(20)),
+        (s) =>
+          setTickets(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() } as SupportTicket))
+              .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+          )
+      ),
+      onSnapshot(
+        query(collection(db, "notifications"), where("userId", "==", uid), limit(25)),
         (s) =>
           setPersonalNotifs(
             s.docs
@@ -333,7 +351,7 @@ export default function App() {
         () => {}
       ),
       onSnapshot(
-        query(collection(db, "notifications"), where("userId", "==", "ALL")),
+        query(collection(db, "notifications"), where("userId", "==", "ALL"), limit(15)),
         (s) =>
           setBroadcastNotifs(
             s.docs
@@ -345,10 +363,39 @@ export default function App() {
     ];
 
     return () => {
-      window.clearInterval(syncTimer);
+      cancelled = true;
       unsubs.forEach((u) => u());
     };
   }, [user]);
+
+  // Lazy Spark-friendly refresh when visiting WALLET, GAMES, or RANK (5-min / 2-min TTL)
+  useEffect(() => {
+    if (!user) return;
+    const now = Date.now();
+    if (tab === "GAMES") {
+      ensureLiveLobbiesAndSettle().catch(() => {});
+    }
+    if ((tab === "WALLET" || tab === "GAMES") && now - lastStaticSyncRef.current > 5 * 60 * 1000) {
+      lastStaticSyncRef.current = now;
+      getDoc(doc(db, "app_config", "payments"))
+        .then((s) => setAppConfig(s.exists() ? ({ id: s.id, ...s.data() } as AppConfig) : null))
+        .catch(() => {});
+      getDocs(query(collection(db, "promo_codes"), limit(20)))
+        .then((s) => setPromoCodes(s.docs.map((d) => ({ id: d.id, ...d.data() } as PromoCode))))
+        .catch(() => {});
+    }
+    if (tab === "RANK" && now - lastRankSyncRef.current > 2 * 60 * 1000) {
+      lastRankSyncRef.current = now;
+      getDocs(query(collection(db, "leaderboard"), orderBy("coinsWon", "desc"), limit(25)))
+        .then((s) => setLeaderboard(s.docs.map((d) => ({ id: d.id, ...d.data() } as LeaderboardEntry))))
+        .catch(() => {});
+      getDocs(query(collection(db, "tournament_registrations"), limit(60)))
+        .then((s) =>
+          setAllRegistrations(s.docs.map((d) => ({ id: d.id, ...d.data() } as TournamentRegistration)))
+        )
+        .catch(() => {});
+    }
+  }, [user, tab]);
 
   const notifications: AppNotification[] = [
     ...personalNotifs,

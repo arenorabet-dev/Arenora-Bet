@@ -1,0 +1,8 @@
+{
+  "name": "arenora-user-netlify-functions-bridge",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "firebase-admin": "^12.7.0"
+  }
+}
